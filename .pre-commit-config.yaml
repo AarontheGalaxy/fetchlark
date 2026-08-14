@@ -9,17 +9,23 @@ repos:
       - id: check-merge-conflict
       - id: check-added-large-files
 
-  - repo: https://github.com/astral-sh/ruff-pre-commit
-    rev: v0.6.9
-    hooks:
-      - id: ruff
-        args: [--fix]
-      - id: ruff-format
-
-  # mypy runs against the project environment rather than an isolated
-  # pre-commit venv, so it sees the real PySide6 and yt-dlp type information.
+  # ruff and mypy run against the project environment rather than isolated
+  # pre-commit venvs, so they use the versions pinned in uv.lock and see the
+  # real PySide6 and yt-dlp type information.
   - repo: local
     hooks:
+      - id: ruff
+        name: ruff (lint)
+        entry: uv run ruff check --fix
+        language: system
+        types: [python]
+
+      - id: ruff-format
+        name: ruff (format)
+        entry: uv run ruff format
+        language: system
+        types: [python]
+
       - id: mypy
         name: mypy (strict)
         entry: uv run mypy
