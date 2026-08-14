@@ -21,7 +21,8 @@ uv run pytest
 ```
 
 FFmpeg must be installed and on `PATH`. See the Requirements section of the
-README for per-platform instructions.
+[README](README.md) for per-platform instructions, and
+[docs/development.md](docs/development.md) for the full development guide.
 
 ## Branch naming
 
@@ -94,7 +95,9 @@ failures and total coverage at or above 80%.
   (`https://example.com/watch?v=PLACEHOLDER`) or explicitly openly licensed
   sources. Never a real commercial media address.
 - If a change alters a flag, a configuration key, or a user-visible behaviour,
-  update the README in the same pull request.
+  update the matching page in the same pull request: `docs/cli.md` for flags,
+  `docs/configuration.md` for settings and templates, `docs/architecture.md`
+  for structural changes, `README.md` for anything a first-time reader needs.
 
 ## Code review expectations
 
