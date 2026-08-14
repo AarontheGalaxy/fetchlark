@@ -38,6 +38,12 @@ BUTTON_RESUME = "Resume"
 BUTTON_CHOOSE_FOLDER = "Choose folder…"
 LABEL_FORMAT = "Format"
 LABEL_DESTINATION = "Destination"
+LABEL_TEMPLATE = "File name template"
+LABEL_CONCURRENCY = "Simultaneous downloads"
+LABEL_VERBOSE_LOGGING = "Write debug detail to the log file"
+DIALOG_SETTINGS_TITLE = "Settings"
+DIALOG_CHOOSE_FOLDER_TITLE = "Choose a destination folder"
+BUTTON_SETTINGS = "Settings…"
 LABEL_NO_MEDIA = "No item loaded."
 LABEL_MEDIA_SUMMARY = "{title} — {uploader} — {duration}"
 
@@ -63,6 +69,7 @@ STATE_LABELS = {
 STATUS_FETCHING = "Reading details for {url}"
 STATUS_READY = "Ready."
 STATUS_QUEUED = "Added {title} to the queue."
+STATUS_SETTINGS_SAVED = "Settings saved."
 
 # --- Errors -----------------------------------------------------------------
 
@@ -70,6 +77,7 @@ ERR_UNSUPPORTED_URL = "That address is not supported, or is not a media page."
 ERR_EXTRACTION_FAILED = "Could not read information for that address."
 ERR_FORMAT_NOT_AVAILABLE = "The format '{format_id}' is not available for this item."
 ERR_NO_AUDIO_ONLY_FORMAT = "This item does not offer an audio-only stream."
+ERR_TEMPLATE_EMPTY = "The file name template cannot be empty."
 ERR_DOWNLOAD_FAILED = "The download did not finish. See the log file for details."
 ERR_NETWORK = "The network request failed. Check your connection and try again."
 ERR_DISK_FULL = "There is not enough free space on the destination drive."

@@ -21,6 +21,7 @@ from typing import Any
 from yt_dlp import YoutubeDL
 from yt_dlp.utils import DownloadError, ExtractorError, UnsupportedError
 
+from fetchlark import strings
 from fetchlark.core.constants import EXTRACTOR_RETRIES, SOCKET_TIMEOUT_SECONDS
 from fetchlark.core.errors import (
     DiskFull,
@@ -129,6 +130,22 @@ def download_options(
         "postprocessor_hooks": postprocessor_hooks,
     }
     return options | postprocessor_options(audio_only=audio_only)
+
+
+def validate_output_template(template: str) -> str | None:
+    """Check a file-name template against yt-dlp's own parser.
+
+    Args:
+        template: An output template such as ``"%(title)s.%(ext)s"``.
+
+    Returns:
+        ``None`` when the template is valid, or a short description of the
+        problem suitable for display next to the field.
+    """
+    if not template.strip():
+        return strings.ERR_TEMPLATE_EMPTY
+    problem = YoutubeDL.validate_outtmpl(template)
+    return None if problem is None else str(problem)
 
 
 def _classify(exc: Exception) -> Exception:

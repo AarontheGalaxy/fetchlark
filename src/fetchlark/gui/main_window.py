@@ -16,6 +16,7 @@ from typing import Final
 from PySide6.QtCore import QThreadPool
 from PySide6.QtWidgets import (
     QApplication,
+    QDialog,
     QHBoxLayout,
     QMainWindow,
     QMessageBox,
@@ -25,12 +26,13 @@ from PySide6.QtWidgets import (
 )
 
 from fetchlark import strings
-from fetchlark.config.settings import Settings, resolve_settings
+from fetchlark.config.settings import Settings, resolve_settings, save_settings
 from fetchlark.core.extractor import build_format_spec
 from fetchlark.core.models import DownloadTask, MediaInfo, ProgressUpdate
 from fetchlark.core.postprocess import find_ffmpeg
 from fetchlark.gui.widgets.format_selector import FormatSelector
 from fetchlark.gui.widgets.queue_table import QueueTable
+from fetchlark.gui.widgets.settings_dialog import SettingsDialog
 from fetchlark.gui.widgets.url_bar import UrlBar
 from fetchlark.gui.workers import DownloadQueue, ExtractionWorker
 from fetchlark.logging_setup import configure_logging
@@ -65,12 +67,14 @@ class MainWindow(QMainWindow):
         self.pause_button = QPushButton(strings.BUTTON_PAUSE, self)
         self.resume_button = QPushButton(strings.BUTTON_RESUME, self)
         self.cancel_button = QPushButton(strings.BUTTON_CANCEL, self)
+        self.settings_button = QPushButton(strings.BUTTON_SETTINGS, self)
 
         buttons = QHBoxLayout()
         buttons.addWidget(self.pause_button)
         buttons.addWidget(self.resume_button)
         buttons.addWidget(self.cancel_button)
         buttons.addStretch(1)
+        buttons.addWidget(self.settings_button)
         buttons.addWidget(self.add_button)
 
         central = QWidget(self)
@@ -90,6 +94,7 @@ class MainWindow(QMainWindow):
         self.pause_button.clicked.connect(self.pause_selected)
         self.resume_button.clicked.connect(self.resume_selected)
         self.cancel_button.clicked.connect(self.cancel_selected)
+        self.settings_button.clicked.connect(self.edit_settings)
         self.queue.progress.connect(self.on_progress)
         self.queue.task_finished.connect(self.on_task_finished)
         self.queue.task_failed.connect(self.on_task_failed)
@@ -154,6 +159,21 @@ class MainWindow(QMainWindow):
             audio_only=option.is_audio_only,
         )
         self.statusBar().showMessage(strings.STATUS_QUEUED.format(title=info.title))
+
+    def edit_settings(self) -> None:
+        """Open the settings dialog and apply the result.
+
+        New settings are written to disk immediately. The concurrency limit
+        takes effect for downloads that start after this point; the
+        destination and template apply to tasks queued after this point.
+        """
+        dialog = SettingsDialog(self.settings, self)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+        self.settings = dialog.result_settings()
+        save_settings(self.settings)
+        self.queue.set_concurrency(self.settings.concurrency)
+        self.statusBar().showMessage(strings.STATUS_SETTINGS_SAVED)
 
     def pause_selected(self) -> None:
         """Pause the selected task, keeping its partial file for a resume."""
