@@ -9,6 +9,8 @@ from __future__ import annotations
 import io
 import json
 import threading
+import time
+from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
@@ -453,3 +455,114 @@ def test_human_messages_stay_off_stdout_in_json_mode(
     captured = capsys.readouterr()
     assert captured.out == "", "nothing human-readable may reach stdout in JSON mode"
     assert INFO.title in captured.err
+
+
+# --- Bounded drain on interrupt ---------------------------------------------
+
+
+@pytest.fixture
+def force_exits(monkeypatch: pytest.MonkeyPatch) -> list[int]:
+    """Record forced exits instead of terminating the test process."""
+    calls: list[int] = []
+    monkeypatch.setattr("fetchlark.cli._force_exit", calls.append)
+    return calls
+
+
+def _stalled_pool(release: threading.Event) -> tuple[ThreadPoolExecutor, list[Future[int]]]:
+    """Start a worker that ignores cancellation until ``release`` is set."""
+    pool = ThreadPoolExecutor(max_workers=1)
+    started = threading.Event()
+
+    def never_yields() -> int:
+        started.set()
+        release.wait(timeout=30)
+        return EXIT_SUCCESS
+
+    futures = [pool.submit(never_yields)]
+    assert started.wait(timeout=5), "the stalled worker never started"
+    return pool, futures
+
+
+def test_a_stalled_download_does_not_block_the_interrupt(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    force_exits: list[int],
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setattr("fetchlark.cli.INTERRUPT_DRAIN_TIMEOUT_SECONDS", 0.2)
+
+    part = tmp_path / "stalled.mp4.part"
+    part.write_text("partial", encoding="utf-8")
+    tracker = cli.PartialFileTracker()
+    tracker.record(str(part))
+
+    release = threading.Event()
+    pool, futures = _stalled_pool(release)
+    cancel_event = threading.Event()
+    try:
+        started = time.monotonic()
+        code = cli._interrupt(cancel_event, tracker, futures, pool, quiet=False)
+        elapsed = time.monotonic() - started
+    finally:
+        release.set()
+        pool.shutdown(wait=True)
+
+    assert elapsed < 5, "the drain must be bounded, not open-ended"
+    assert code == EXIT_INTERRUPTED
+    assert cancel_event.is_set()
+    assert not part.exists(), "partial files are removed even when a worker stalls"
+    assert force_exits == [EXIT_INTERRUPTED], "a stalled worker requires a forced exit"
+
+    err = capsys.readouterr().err
+    assert "Interrupted" in err
+    assert "did not stop in time" in err
+
+
+def test_a_second_interrupt_skips_the_wait(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    force_exits: list[int],
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setattr("fetchlark.cli.INTERRUPT_DRAIN_TIMEOUT_SECONDS", 30.0)
+
+    def second_interrupt(*_args: Any, **_kwargs: Any) -> None:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr("fetchlark.cli.wait", second_interrupt)
+
+    part = tmp_path / "second.mp4.part"
+    part.write_text("partial", encoding="utf-8")
+    tracker = cli.PartialFileTracker()
+    tracker.record(str(part))
+
+    release = threading.Event()
+    pool, futures = _stalled_pool(release)
+    cancel_event = threading.Event()
+    try:
+        started = time.monotonic()
+        code = cli._interrupt(cancel_event, tracker, futures, pool, quiet=False)
+        elapsed = time.monotonic() - started
+    finally:
+        release.set()
+        pool.shutdown(wait=True)
+
+    assert elapsed < 1, "a second interrupt must not wait for the timeout"
+    assert code == EXIT_INTERRUPTED
+    assert not part.exists(), "partial files are removed on a forced exit too"
+    assert force_exits == [EXIT_INTERRUPTED]
+    assert "Interrupted" in capsys.readouterr().err
+
+
+def test_a_drain_that_completes_returns_without_forcing(
+    tmp_path: Path, force_exits: list[int]
+) -> None:
+    pool = ThreadPoolExecutor(max_workers=1)
+    futures = [pool.submit(lambda: EXIT_SUCCESS)]
+    tracker = cli.PartialFileTracker()
+
+    code = cli._interrupt(threading.Event(), tracker, futures, pool, quiet=True)
+    pool.shutdown(wait=True)
+
+    assert code == EXIT_INTERRUPTED
+    assert force_exits == [], "a clean drain must exit through the normal path"

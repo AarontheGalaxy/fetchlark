@@ -105,6 +105,10 @@ CLI_WARN_FFMPEG_MISSING = (
     "Warning: FFmpeg was not found on PATH. Reporting works without it, but downloading does not."
 )
 CLI_INTERRUPTED = "Interrupted. Removed {count} partial file(s)."
+CLI_INTERRUPT_STALLED = (
+    "Some downloads did not stop in time and were abandoned. Any file they "
+    "were still writing may be incomplete."
+)
 CLI_SUMMARY_FAILURES = "{count} address(es) did not complete. See the log file for details."
 
 # --- Errors -----------------------------------------------------------------

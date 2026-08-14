@@ -68,5 +68,13 @@ EXIT_INTERRUPTED: Final = 130
 
 # --- Command-line reporting -------------------------------------------------
 
+INTERRUPT_DRAIN_TIMEOUT_SECONDS: Final = 5.0
+"""How long an interrupted run waits for downloads to notice the cancellation.
+
+Cancellation is cooperative: a download only stops when it reaches its next
+progress sample. A stalled transfer may never reach one, so the wait is bounded
+and the run exits regardless once this elapses.
+"""
+
 PROGRESS_STEP_PERCENT: Final = 5.0
 """Minimum advance, in percentage points, between two printed progress lines."""

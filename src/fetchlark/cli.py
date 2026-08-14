@@ -14,10 +14,11 @@ from __future__ import annotations
 import argparse
 import json
 import logging
+import os
 import sys
 import threading
 from collections.abc import Sequence
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor, wait
 from dataclasses import asdict
 from pathlib import Path
 from typing import Any, TextIO
@@ -31,6 +32,7 @@ from fetchlark.core.constants import (
     EXIT_INTERRUPTED,
     EXIT_NETWORK_ERROR,
     EXIT_SUCCESS,
+    INTERRUPT_DRAIN_TIMEOUT_SECONDS,
     MAX_CONCURRENCY,
     MIN_CONCURRENCY,
     PROGRESS_STEP_PERCENT,
@@ -517,12 +519,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         )
 
     pool = ThreadPoolExecutor(max_workers=concurrency)
+    futures = [pool.submit(run, url) for url in args.urls]
     try:
-        codes = list(pool.map(run, args.urls))
+        wait(futures)
+        codes = [future.result() for future in futures]
     except KeyboardInterrupt:
-        return _interrupt(cancel_event, tracker, pool, quiet=args.quiet)
-    finally:
-        pool.shutdown(wait=True)
+        return _interrupt(cancel_event, tracker, futures, pool, quiet=args.quiet)
+    pool.shutdown(wait=True)
 
     failures = sum(1 for code in codes if code != EXIT_SUCCESS)
     if failures and not args.quiet:
@@ -530,30 +533,77 @@ def main(argv: Sequence[str] | None = None) -> int:
     return _combine(codes)
 
 
+def _force_exit(code: int) -> None:
+    """Leave the process immediately, without waiting for any thread.
+
+    A stalled worker cannot be killed, and the executor's threads are not
+    daemons, so a normal return would hang in the interpreter's own shutdown
+    join. Buffers are flushed first, because :func:`os._exit` runs no cleanup.
+
+    Args:
+        code: The exit status to report.
+    """
+    sys.stdout.flush()
+    sys.stderr.flush()
+    logging.shutdown()
+    # The only exit a stalled non-daemon thread cannot block.
+    os._exit(code)
+
+
 def _interrupt(
     cancel_event: threading.Event,
     tracker: PartialFileTracker,
+    futures: Sequence[Future[int]],
     pool: ThreadPoolExecutor,
     *,
     quiet: bool,
 ) -> int:
     """Stop every running download, clean up, and report the interrupt.
 
+    Cancellation is cooperative: a download stops at its next progress sample,
+    and a stalled transfer may never reach one. The drain is therefore bounded
+    by :data:`~fetchlark.core.constants.INTERRUPT_DRAIN_TIMEOUT_SECONDS`, and a
+    second interrupt during the drain skips the wait entirely. In both of those
+    cases the partial files are still removed, and the process leaves through
+    :func:`_force_exit` because a stalled non-daemon thread would otherwise
+    block interpreter shutdown.
+
     Args:
         cancel_event: The shared event every download is watching.
         tracker: Records of the partial files this run created.
-        pool: The executor to drain before deleting anything.
-        quiet: Suppress the notice printed to standard error.
+        futures: The submitted downloads, used to tell stopped from stalled.
+        pool: The executor, shut down without waiting.
+        quiet: Suppress the notices printed to standard error.
 
     Returns:
-        :data:`~fetchlark.core.constants.EXIT_INTERRUPTED`.
+        :data:`~fetchlark.core.constants.EXIT_INTERRUPTED`, when the drain
+        completed and a normal return is safe.
     """
     cancel_event.set()
     logger.info("Interrupted by the user; cancelling downloads")
-    pool.shutdown(wait=True, cancel_futures=True)
+    pool.shutdown(wait=False, cancel_futures=True)
+
+    try:
+        _, pending = wait(futures, timeout=INTERRUPT_DRAIN_TIMEOUT_SECONDS)
+    except KeyboardInterrupt:
+        pending = {future for future in futures if not future.done()}
+        logger.warning("Interrupted again during the drain; exiting without waiting")
+    else:
+        if pending:
+            logger.warning(
+                "%d download(s) did not stop within %.1f seconds; exiting anyway",
+                len(pending),
+                INTERRUPT_DRAIN_TIMEOUT_SECONDS,
+            )
+
     removed = tracker.cleanup()
     if not quiet:
         _emit_error(strings.CLI_INTERRUPTED.format(count=len(removed)))
+        if pending:
+            _emit_error(strings.CLI_INTERRUPT_STALLED)
+
+    if pending:
+        _force_exit(EXIT_INTERRUPTED)
     return EXIT_INTERRUPTED
 
 

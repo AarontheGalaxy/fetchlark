@@ -59,6 +59,17 @@ sample; the executor is then drained, and the `.part` and `.ytdl` files the run
 created are deleted before the process exits with `130`. A file that had already
 finished is never touched — only those two partial suffixes are removed.
 
+Because cancellation is cooperative, a stalled transfer might never reach
+another progress sample. The drain is therefore bounded by
+`INTERRUPT_DRAIN_TIMEOUT_SECONDS` (five seconds, in `core/constants.py`). When
+it expires, the delay is logged, the partial files are removed anyway, and the
+process leaves immediately with `130` rather than waiting on a thread that
+cannot be killed — any file a stalled worker was still writing may be
+incomplete, and this is reported on standard error.
+
+A **second `Ctrl+C` during the drain** skips the remaining wait entirely. The
+partial files are still removed, and the exit code is still `130`.
+
 ```console
 $ fetchlark "https://example.com/watch?v=PLACEHOLDER"
 Openly Licensed Sample — Example Publisher — 2:05
