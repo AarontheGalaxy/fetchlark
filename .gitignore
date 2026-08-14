@@ -1,0 +1,46 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+build/
+dist/
+.eggs/
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# Tooling caches
+.mypy_cache/
+.ruff_cache/
+.pytest_cache/
+.coverage
+.coverage.*
+htmlcov/
+coverage.xml
+
+# Qt build artefacts
+*.qmlc
+*.jsc
+*_rc.py
+ui_*.py
+*.qm
+.qt/
+
+# Application output and state
+downloads/
+*.log
+*.log.*
+*.part
+*.ytdl
+history.sqlite3
+history.sqlite3-journal
+*.sqlite3-wal
+*.sqlite3-shm
+
+# Editors and OS
+.idea/
+.vscode/
+.DS_Store

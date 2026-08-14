@@ -1,0 +1,31 @@
+"""Central catalogue of user-facing strings.
+
+Every string shown to a user -- window titles, button labels, column headers,
+error messages, command-line help -- lives here so that the application can be
+translated later without hunting through the code base. Modules import the
+constants; they never inline literals of their own.
+"""
+
+from __future__ import annotations
+
+# --- Application identity ---------------------------------------------------
+
+APP_NAME = "Fetchlark"
+APP_TAGLINE = "A front end for the yt-dlp media library."
+
+# --- Errors -----------------------------------------------------------------
+
+ERR_UNSUPPORTED_URL = "That address is not supported, or is not a media page."
+ERR_EXTRACTION_FAILED = "Could not read information for that address."
+ERR_NETWORK = "The network request failed. Check your connection and try again."
+ERR_DISK_FULL = "There is not enough free space on the destination drive."
+ERR_FFMPEG_MISSING = (
+    "FFmpeg was not found on PATH. Install it and restart the application; "
+    "see the Requirements section of the README."
+)
+ERR_UNEXPECTED = "An unexpected error occurred. See the log file for details."
+
+# --- Logging ----------------------------------------------------------------
+
+LOG_STARTUP = "%s %s starting"
+LOG_FFMPEG_FOUND = "FFmpeg found at %s"
