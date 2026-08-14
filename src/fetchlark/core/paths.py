@@ -1,0 +1,205 @@
+"""Output path safety: component sanitising and destination containment.
+
+Two independent guarantees live here.
+
+**Containment.** A template is allowed to create subdirectories —
+``%(uploader)s/%(title)s.%(ext)s`` is a normal thing to want — so the rule
+cannot be "no separators". Instead the resolved output path is compared against
+the resolved destination before anything is written. Both sides are resolved
+through symlinks, so a symlinked destination does not raise a false alarm and a
+symlink planted inside it cannot be used to escape.
+
+**Component sanitising.** yt-dlp already replaces path separators inside field
+values, so a hostile title cannot escape on its own. It does not rewrite
+Windows device names, strip trailing dots and spaces, or bound the length of a
+component. Those are handled here, on every platform, so that a file written on
+one system stays valid when it is copied to another.
+"""
+
+from __future__ import annotations
+
+import logging
+from pathlib import Path, PurePosixPath, PureWindowsPath
+
+from fetchlark.core.constants import (
+    FALLBACK_COMPONENT,
+    MAX_COMPONENT_BYTES,
+    RESERVED_DEVICE_NAMES,
+    RESERVED_NAME_SUFFIX,
+)
+from fetchlark.core.errors import UnsafeOutputPath
+
+logger = logging.getLogger(__name__)
+
+_TRAILING = " ."
+"""Characters Windows silently drops from the end of a name."""
+
+_CONTROL = {chr(code) for code in range(32)} | {chr(127)}
+"""Control characters, including NUL, which no file system accepts in a name."""
+
+_MAX_SANITISE_PASSES = 3
+"""Sanitising is applied until it stops changing the value, within this bound."""
+
+
+def _strip_trailing(component: str) -> str:
+    """Remove the trailing dots and spaces Windows would drop silently."""
+    return component.rstrip(_TRAILING)
+
+
+def _strip_control(component: str) -> str:
+    """Remove control characters, which no file system accepts in a name.
+
+    A NUL in particular is not merely invalid: it makes the path unusable by
+    the system calls underneath :meth:`Path.resolve`.
+    """
+    return "".join(character for character in component if character not in _CONTROL)
+
+
+def _is_reserved(component: str) -> bool:
+    """Return whether a component matches a Windows device name.
+
+    The check ignores case and any extension, because ``NUL.mp4`` resolves to
+    the device just as ``NUL`` does.
+    """
+    stem = component.split(".", 1)[0]
+    return stem.upper() in RESERVED_DEVICE_NAMES
+
+
+def _truncate(component: str, limit: int = MAX_COMPONENT_BYTES) -> str:
+    """Shorten a component to a byte budget without splitting a character.
+
+    The extension is preserved when there is room for it, because it decides
+    how the file is opened.
+
+    Args:
+        component: The component to shorten.
+        limit: Budget in UTF-8 bytes.
+
+    Returns:
+        A component whose UTF-8 encoding is at most ``limit`` bytes.
+    """
+    if len(component.encode("utf-8")) <= limit:
+        return component
+
+    stem, dot, extension = component.rpartition(".")
+    suffix = f"{dot}{extension}" if dot and len(extension.encode("utf-8")) < limit // 2 else ""
+    head = stem if suffix else component
+
+    budget = limit - len(suffix.encode("utf-8"))
+    # Decoding with 'ignore' drops a trailing partial sequence rather than
+    # emitting a broken character, which is exactly the behaviour wanted here.
+    truncated = head.encode("utf-8")[:budget].decode("utf-8", errors="ignore")
+    return f"{truncated}{suffix}"
+
+
+def sanitize_component(component: str) -> str:
+    """Make one path component safe on every supported platform.
+
+    Trailing dots and spaces are removed, Windows device names gain a suffix,
+    and the result is bounded in length. A component that sanitises away to
+    nothing becomes :data:`~fetchlark.core.constants.FALLBACK_COMPONENT`.
+
+    Args:
+        component: A single path component, with no separators of its own.
+
+    Returns:
+        The sanitised component. Applying this function again changes nothing.
+    """
+    result = component
+    for _ in range(_MAX_SANITISE_PASSES):
+        candidate = _strip_trailing(_strip_control(result))
+        if _is_reserved(candidate):
+            stem, dot, extension = candidate.partition(".")
+            candidate = f"{stem}{RESERVED_NAME_SUFFIX}{dot}{extension}"
+        candidate = _strip_trailing(_truncate(candidate))
+        if candidate == result:
+            break
+        result = candidate
+    return result or FALLBACK_COMPONENT
+
+
+def sanitize_relative_path(relative: str) -> str:
+    """Sanitise every component of a relative path, keeping its shape.
+
+    Separators are preserved, so a template that builds subdirectories keeps
+    doing so. Empty components, ``.`` and ``..`` are dropped rather than
+    rewritten: they carry no name of their own, and containment is enforced
+    separately by :func:`ensure_within`.
+
+    Args:
+        relative: A relative path, using either separator style.
+
+    Returns:
+        The sanitised path, using forward slashes.
+    """
+    parts = PureWindowsPath(relative).parts if "\\" in relative else PurePosixPath(relative).parts
+    cleaned = [sanitize_component(part) for part in parts if not _is_structural(part)]
+    return "/".join(cleaned)
+
+
+def _is_structural(part: str) -> bool:
+    r"""Return whether a path part carries structure rather than a name.
+
+    Roots (``/``, ``//``, ``C:\\``), ``.`` and ``..`` all say where to look
+    rather than what to call something, so they are dropped instead of being
+    rewritten into a file name.
+    """
+    return part in {"", ".", ".."} or not part.strip("/\\") or part.endswith(":\\")
+
+
+def is_within(destination: Path, candidate: Path) -> bool:
+    """Return whether a path resolves to somewhere inside a directory.
+
+    Both paths are resolved first, so symlinks on either side are followed
+    before the comparison. A candidate equal to the destination itself counts
+    as inside.
+
+    Args:
+        destination: The directory downloads are confined to.
+        candidate: The path that would be written.
+
+    Returns:
+        Whether ``candidate`` is the destination or lies beneath it. A path the
+        system cannot even resolve -- one carrying a NUL byte, for example --
+        counts as outside, because it can never be a safe place to write.
+    """
+    try:
+        return resolve_strictly(candidate).is_relative_to(resolve_strictly(destination))
+    except (ValueError, OSError):
+        logger.warning("Could not resolve %s; treating it as outside the destination", candidate)
+        return False
+
+
+def resolve_strictly(path: Path) -> Path:
+    """Resolve a path as far as it exists, following symlinks.
+
+    :meth:`Path.resolve` already tolerates missing components, which matters
+    here because the output file does not exist yet while its parent directory
+    usually does.
+
+    Args:
+        path: The path to resolve.
+
+    Returns:
+        An absolute path with symlinks followed and ``..`` segments removed.
+    """
+    return Path(path).expanduser().resolve()
+
+
+def ensure_within(destination: Path, candidate: Path) -> Path:
+    """Confirm a path stays inside the destination, or refuse it.
+
+    Args:
+        destination: The directory downloads are confined to.
+        candidate: The path that would be written.
+
+    Returns:
+        The resolved candidate path.
+
+    Raises:
+        UnsafeOutputPath: The candidate resolves outside the destination.
+    """
+    if not is_within(destination, candidate):
+        logger.error("Refusing to write %s: outside the destination %s", candidate, destination)
+        raise UnsafeOutputPath
+    return resolve_strictly(candidate)

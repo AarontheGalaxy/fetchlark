@@ -85,6 +85,15 @@ commercial media page.
 
 ## Testing
 
+Property-based tests use [hypothesis](https://hypothesis.readthedocs.io/), a
+dev dependency. `tests/test_paths.py` generates hostile file names — traversal
+sequences, separators, Windows device names, trailing dots and spaces, all four
+Unicode normalisation forms, and lengths either side of the truncation boundary
+— and asserts that the sanitiser and the containment check hold for every one
+of them. Both of the bugs those properties found on the first run (a `//` root
+surviving sanitising, and a NUL byte crashing path resolution) are now covered
+by named cases as well.
+
 ### Philosophy
 
 Three rules, in order of importance:

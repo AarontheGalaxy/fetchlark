@@ -126,10 +126,34 @@ class FakeDownloadYoutubeDL(FakeYoutubeDL):
 
     events: list[dict[str, Any]] = []
     result: dict[str, Any] | None = None
+    filter_payload: dict[str, Any] | None = None
+    filename_override: str | None = None
+
+    def prepare_filename(self, payload: dict[str, Any]) -> str:
+        """Mimic yt-dlp's own expansion closely enough to exercise the checks."""
+        override = type(self).filename_override
+        if override is not None:
+            return override
+        home = self.options.get("paths", {}).get("home", ".")
+        title = str(payload.get("title", "item"))
+        extension = str(payload.get("ext", "mp4"))
+        return str(Path(home) / f"{title}.{extension}")
 
     def extract_info(self, url: str, download: bool = True) -> dict[str, Any] | None:
         self.extract_calls.append((url, download))
         error = type(self).error
+
+        # yt-dlp calls the match filter with the payload it is about to
+        # download, before writing anything. A rejection skips the item.
+        match_filter = self.options.get("match_filter")
+        payload = type(self).filter_payload
+        if (
+            match_filter is not None
+            and payload is not None
+            and match_filter(payload, incomplete=False) is not None
+        ):
+            return None
+
         for event in type(self).events:
             for hook in self.options.get("progress_hooks", []):
                 hook(event)
@@ -149,6 +173,8 @@ def fake_download_ydl(
         events: list[dict[str, Any]] = []
         error: Exception | None = None
         result: dict[str, Any] | None = None
+        filter_payload: dict[str, Any] | None = None
+        filename_override: str | None = None
 
     monkeypatch.setattr("fetchlark.core.downloader.YoutubeDL", Double)
     yield Double

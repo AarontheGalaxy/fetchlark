@@ -59,6 +59,12 @@ class NetworkError(FetchlarkError):
     default_message = strings.ERR_NETWORK
 
 
+class UnsafeOutputPath(FetchlarkError):
+    """The resolved output path lies outside the destination directory."""
+
+    default_message = strings.ERR_UNSAFE_OUTPUT_PATH
+
+
 class DiskFull(FetchlarkError):
     """The destination volume ran out of space."""
 

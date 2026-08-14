@@ -13,10 +13,11 @@ what allows :func:`run_download` to resume it later.
 from __future__ import annotations
 
 import logging
+import re
 import threading
 from collections.abc import Callable
-from pathlib import Path
-from typing import Any
+from pathlib import Path, PurePosixPath, PureWindowsPath
+from typing import Any, Final
 
 from yt_dlp import YoutubeDL
 from yt_dlp.utils import DownloadError, ExtractorError, UnsupportedError
@@ -27,9 +28,11 @@ from fetchlark.core.errors import (
     DiskFull,
     DownloadFailed,
     NetworkError,
+    UnsafeOutputPath,
     UnsupportedURL,
 )
 from fetchlark.core.models import DownloadState, DownloadTask, ProgressUpdate
+from fetchlark.core.paths import ensure_within, sanitize_component
 from fetchlark.core.postprocess import postprocessor_options
 
 logger = logging.getLogger(__name__)
@@ -38,6 +41,7 @@ ProgressCallback = Callable[[ProgressUpdate], None]
 
 _NETWORK_HINTS = ("timed out", "connection", "temporary failure", "network", "unreachable")
 _DISK_FULL_HINTS = ("no space left", "not enough space", "disk full", "errno 28")
+_TEMPLATE_FIELD_PLACEHOLDER = "X"
 
 
 class _Cancelled(Exception):  # noqa: N818 - internal control flow, never surfaced
@@ -133,19 +137,91 @@ def download_options(
 
 
 def validate_output_template(template: str) -> str | None:
-    """Check a file-name template against yt-dlp's own parser.
+    """Check a file-name template against yt-dlp's own parser and for escapes.
+
+    A template may create subdirectories, so separators are allowed. What is
+    not allowed is a literal that leaves the destination: an absolute path, or
+    a ``..`` segment. Field values cannot introduce either, because yt-dlp
+    replaces separators inside them, so inspecting the template's own text is
+    sufficient here. The resolved path is checked again before the transfer
+    starts, which is what catches anything this misses.
 
     Args:
         template: An output template such as ``"%(title)s.%(ext)s"``.
 
     Returns:
-        ``None`` when the template is valid, or a short description of the
+        ``None`` when the template is usable, or a short description of the
         problem suitable for display next to the field.
     """
     if not template.strip():
         return strings.ERR_TEMPLATE_EMPTY
     problem = YoutubeDL.validate_outtmpl(template)
-    return None if problem is None else str(problem)
+    if problem is not None:
+        return str(problem)
+
+    # Replace each field with a placeholder rather than deleting it, so that
+    # "%(uploader)s/%(title)s.%(ext)s" reads as "X/X.X" and not as "/.".
+    literal = re.sub(r"%\([^)]*\)[^a-zA-Z]*[a-zA-Z]", _TEMPLATE_FIELD_PLACEHOLDER, template)
+    parts = PureWindowsPath(literal).parts if "\\" in literal else PurePosixPath(literal).parts
+    if PurePosixPath(literal).is_absolute() or PureWindowsPath(literal).is_absolute():
+        return strings.ERR_TEMPLATE_ESCAPES
+    if ".." in parts:
+        return strings.ERR_TEMPLATE_ESCAPES
+    return None
+
+
+TEMPLATE_TEXT_FIELDS: Final = (
+    "title",
+    "alt_title",
+    "uploader",
+    "uploader_id",
+    "channel",
+    "channel_id",
+    "creator",
+    "playlist",
+    "playlist_title",
+    "playlist_id",
+    "series",
+    "season",
+    "episode",
+    "chapter",
+    "id",
+    "ext",
+    "extractor",
+    "extractor_key",
+    "format_id",
+    "format_note",
+    "resolution",
+)
+"""Fields a file name template commonly interpolates.
+
+Only these are sanitised. Rewriting every string in the payload would also
+rewrite the description and the addresses, which are embedded as metadata and
+used for the request itself.
+"""
+
+
+def sanitize_info_fields(payload: dict[str, Any]) -> dict[str, Any]:
+    """Sanitise, in place, the payload fields that can reach a file name.
+
+    yt-dlp expands the output template from this mapping, so rewriting the
+    values here is what makes the resulting name safe — a title of ``CON``
+    becomes ``CON_file`` before it is ever used as a name.
+
+    Args:
+        payload: An extraction payload, mutated in place.
+
+    Returns:
+        The same mapping, for convenience.
+    """
+    for field in TEMPLATE_TEXT_FIELDS:
+        value = payload.get(field)
+        if isinstance(value, str) and value:
+            safe = sanitize_component(value)
+            if safe != value:
+                logger.info("Rewrote unsafe %s %r as %r", field, value, safe)
+                payload[field] = safe
+    return payload
 
 
 def _classify(exc: Exception) -> Exception:
@@ -217,6 +293,25 @@ def run_download(
     task.destination.mkdir(parents=True, exist_ok=True)
     task.state = DownloadState.DOWNLOADING
     task.error_message = None
+
+    # yt-dlp calls the match filter with the payload it is about to download,
+    # before any byte is written. That is the one place where the final path is
+    # known and the transfer can still be refused.
+    instance: list[YoutubeDL] = []
+    rejected: list[Path] = []
+
+    def match_filter(payload: dict[str, Any], *, incomplete: bool = False) -> str | None:
+        sanitize_info_fields(payload)
+        if not instance:
+            return None
+        candidate = Path(instance[0].prepare_filename(payload))
+        try:
+            ensure_within(task.destination, candidate)
+        except UnsafeOutputPath:
+            rejected.append(candidate)
+            return strings.ERR_UNSAFE_OUTPUT_PATH
+        return None
+
     options = download_options(
         task,
         format_spec=format_spec,
@@ -224,10 +319,12 @@ def run_download(
         progress_hooks=[progress_hook],
         postprocessor_hooks=[postprocessor_hook],
     )
+    options["match_filter"] = match_filter
 
     logger.info("Starting download %s for %s", task.task_id, task.url)
     try:
         with YoutubeDL(options) as ydl:
+            instance.append(ydl)
             payload = ydl.extract_info(task.url, download=True)
     except _Cancelled:
         logger.info("Download %s cancelled", task.task_id)
@@ -243,6 +340,14 @@ def run_download(
         task.state = DownloadState.FAILED
         task.error_message = str(error)
         raise error from exc
+
+    if rejected:
+        logger.error(
+            "Download %s refused: %s escapes %s", task.task_id, rejected[0], task.destination
+        )
+        task.state = DownloadState.FAILED
+        task.error_message = strings.ERR_UNSAFE_OUTPUT_PATH
+        raise UnsafeOutputPath
 
     task.state = DownloadState.COMPLETED
     task.output_path = _resolve_output_path(task, payload)

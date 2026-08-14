@@ -37,6 +37,32 @@ AUDIO_ONLY_FORMAT_ID: Final = "audio-only"
 NO_CODEC: Final = "none"
 """Value yt-dlp uses for ``vcodec``/``acodec`` when a stream lacks that track."""
 
+# --- Output path safety -----------------------------------------------------
+
+RESERVED_DEVICE_NAMES: Final = frozenset(
+    {"CON", "PRN", "AUX", "NUL"}
+    | {f"COM{digit}" for digit in range(1, 10)}
+    | {f"LPT{digit}" for digit in range(1, 10)}
+)
+"""Names Windows resolves to devices rather than files, whatever the extension.
+
+Applied on every platform so that a file name written on Linux is still valid
+when the same library is copied to Windows.
+"""
+
+RESERVED_NAME_SUFFIX: Final = "_file"
+"""Appended to a reserved device name to make it an ordinary file name."""
+
+MAX_COMPONENT_BYTES: Final = 200
+"""Longest single path component, in UTF-8 bytes.
+
+Most file systems allow 255; the margin leaves room for the ``.part`` suffix
+yt-dlp appends while downloading and for a de-duplicating counter.
+"""
+
+FALLBACK_COMPONENT: Final = "untitled"
+"""Used when sanitising leaves a path component empty."""
+
 # --- Units ------------------------------------------------------------------
 
 BYTES_PER_KIB: Final = 1024

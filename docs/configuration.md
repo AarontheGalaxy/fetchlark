@@ -119,6 +119,35 @@ Commonly available fields:
 Availability depends on the site; a field the extractor does not provide is
 rendered as `NA`.
 
+### Path safety
+
+Two rules apply to every finished file, in both interfaces.
+
+**A template may create subfolders, but it can never write outside the
+destination.** `%(uploader)s/%(title)s.%(ext)s` is a supported and ordinary
+thing to want, so separators are not banned. Instead the resolved output path
+is compared against the resolved destination before the transfer starts. If it
+falls outside, the download is refused and nothing is written. A template
+containing `..` or an absolute path is also rejected up front — when it is set
+in the settings dialog, with `-t`, or through `FETCHLARK_OUTPUT_TEMPLATE`. Both
+paths are resolved through symlinks first, so a symlinked destination works
+normally while a symlink planted inside it cannot be used to escape.
+
+A title cannot smuggle in a separator: yt-dlp replaces `/` and `\` inside field
+values before they reach the template.
+
+**Reserved names and awkward characters are rewritten.** Each path component is
+sanitised on every platform, so a file written on Linux stays valid when it is
+copied to Windows:
+
+| Input | Result | Reason |
+|---|---|---|
+| `CON`, `NUL.mp4`, `COM1`, `LPT9.txt` | `CON_file`, `NUL_file.mp4`, … | Windows resolves these to devices, not files, whatever the extension |
+| `Title...`, `Title   ` | `Title` | Windows silently drops trailing dots and spaces, which makes two names collide |
+| A component over 200 UTF-8 bytes | Truncated, extension kept | Bounded for the file system, and never split mid-character |
+| Control characters, including NUL | Removed | No file system accepts them |
+| A component that sanitises to nothing | `untitled` | A name is still required |
+
 ### Example templates
 
 | Template | Resulting file name |

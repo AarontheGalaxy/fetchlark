@@ -72,6 +72,11 @@ and no Qt event loop.
   the binary; `postprocessor_options` decides between merging into one
   container and extracting audio alone, and whether to embed metadata and a
   thumbnail.
+- **`core/paths.py`** — output path safety. `sanitize_component` rewrites
+  Windows device names, strips trailing dots, spaces and control characters,
+  and bounds a component to 200 UTF-8 bytes without splitting a character;
+  `ensure_within` refuses any resolved path that falls outside the resolved
+  destination. Both sides are resolved through symlinks first.
 - **`config/settings.py`** — the settings document: locating it, loading it
   defensively, validating each field, saving it, and resolving the precedence
   order between flags, environment, file and defaults.
@@ -255,6 +260,7 @@ fetchlark/
 │       │   ├── errors.py          # Domain exceptions with display messages
 │       │   ├── extractor.py       # Metadata extraction, format enumeration and selection
 │       │   ├── models.py          # MediaInfo, FormatOption, DownloadTask, ProgressUpdate, DownloadState
+│       │   ├── paths.py           # Component sanitising and destination containment
 │       │   └── postprocess.py     # FFmpeg detection and post-processor options
 │       ├── gui/
 │       │   ├── __init__.py        # The only package allowed to import Qt
@@ -278,6 +284,7 @@ fetchlark/
     ├── test_gui_queue.py          # Widgets, signals, concurrency, pause and resume
     ├── test_layering.py           # Enforces that headless packages never import PySide6
     ├── test_models.py             # Data structures and their display helpers
+    ├── test_paths.py              # Property-based path safety: sanitising and containment
     ├── test_postprocess.py        # FFmpeg detection and post-processor options
     ├── test_settings.py           # Loading, validation, saving, precedence
     └── test_settings_dialog.py    # Dialog behaviour and template validation

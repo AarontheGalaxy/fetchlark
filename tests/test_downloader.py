@@ -9,12 +9,21 @@ import pytest
 from yt_dlp.utils import DownloadError, UnsupportedError
 
 from conftest import FakeDownloadYoutubeDL
+from fetchlark import strings
 from fetchlark.core.downloader import (
     download_options,
     progress_from_hook,
     run_download,
+    sanitize_info_fields,
+    validate_output_template,
 )
-from fetchlark.core.errors import DiskFull, DownloadFailed, NetworkError, UnsupportedURL
+from fetchlark.core.errors import (
+    DiskFull,
+    DownloadFailed,
+    NetworkError,
+    UnsafeOutputPath,
+    UnsupportedURL,
+)
 from fetchlark.core.models import DownloadState, DownloadTask, ProgressUpdate
 
 PLACEHOLDER_URL = "https://example.com/watch?v=PLACEHOLDER"
@@ -170,3 +179,77 @@ def test_failures_are_translated_to_domain_errors(
 def test_a_sample_for_another_task_is_ignored(task: DownloadTask) -> None:
     task.apply(ProgressUpdate(task_id="someone-else", state=DownloadState.DOWNLOADING))
     assert task.state is DownloadState.QUEUED
+
+
+# --- Output path safety -----------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "template",
+    [
+        "%(title)s.%(ext)s",
+        "%(uploader)s/%(title)s.%(ext)s",
+        "%(extractor)s/%(upload_date>%Y)s/%(title)s.%(ext)s",
+    ],
+)
+def test_templates_that_build_subdirectories_are_accepted(template: str) -> None:
+    assert validate_output_template(template) is None
+
+
+@pytest.mark.parametrize(
+    "template",
+    [
+        "../%(title)s.%(ext)s",
+        "%(uploader)s/../../%(title)s.%(ext)s",
+        "/etc/%(title)s.%(ext)s",
+        "..\\%(title)s.%(ext)s",
+    ],
+)
+def test_templates_that_escape_the_destination_are_refused(template: str) -> None:
+    assert validate_output_template(template) == strings.ERR_TEMPLATE_ESCAPES
+
+
+def test_a_traversal_hidden_in_a_field_value_is_not_a_template_error() -> None:
+    # yt-dlp replaces separators inside field values, so this one is harmless
+    # and must not be confused with a template that traverses.
+    assert validate_output_template("%(title)s/%(id)s.%(ext)s") is None
+
+
+def test_reserved_names_and_trailing_characters_are_rewritten_before_use() -> None:
+    payload = {"title": "CON", "uploader": "Publisher...", "id": "NUL", "ext": "mp4"}
+    sanitize_info_fields(payload)
+    assert payload["title"] == "CON_file"
+    assert payload["uploader"] == "Publisher"
+    assert payload["id"] == "NUL_file"
+    assert payload["ext"] == "mp4"
+
+
+def test_fields_outside_the_template_set_are_left_alone() -> None:
+    payload = {"description": "trailing dots...", "webpage_url": "https://example.com/a/b"}
+    sanitize_info_fields(payload)
+    assert payload["description"] == "trailing dots..."
+    assert payload["webpage_url"] == "https://example.com/a/b"
+
+
+def test_an_escaping_output_path_is_refused_before_anything_is_written(
+    task: DownloadTask, fake_download_ydl: type[FakeDownloadYoutubeDL], tmp_path: Path
+) -> None:
+    escaped = tmp_path / "escaped.mp4"
+    fake_download_ydl.filename_override = str(escaped)
+    fake_download_ydl.filter_payload = {"id": "X", "title": "..", "ext": "mp4"}
+
+    with pytest.raises(UnsafeOutputPath):
+        run_download(task, format_spec="137")
+
+    assert task.state is DownloadState.FAILED
+    assert not escaped.exists(), "nothing may be written when the path is refused"
+
+
+def test_a_contained_output_path_is_allowed(
+    task: DownloadTask, fake_download_ydl: type[FakeDownloadYoutubeDL]
+) -> None:
+    fake_download_ydl.filter_payload = {"id": "X", "title": "Sample", "ext": "mp4"}
+    fake_download_ydl.result = {"requested_downloads": [{"filepath": "out.mp4"}]}
+
+    run_download(task, format_spec="137")
+    assert task.state is DownloadState.COMPLETED

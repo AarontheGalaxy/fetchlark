@@ -118,6 +118,14 @@ ERR_EXTRACTION_FAILED = "Could not read information for that address."
 ERR_FORMAT_NOT_AVAILABLE = "The format '{format_id}' is not available for this item."
 ERR_NO_AUDIO_ONLY_FORMAT = "This item does not offer an audio-only stream."
 ERR_TEMPLATE_EMPTY = "The file name template cannot be empty."
+ERR_TEMPLATE_ESCAPES = (
+    "The file name template would write outside the destination folder. "
+    "A template may create subfolders, but it cannot use '..' or an absolute path."
+)
+ERR_UNSAFE_OUTPUT_PATH = (
+    "The file name for this item would fall outside the destination folder, "
+    "so nothing was downloaded."
+)
 ERR_DOWNLOAD_FAILED = "The download did not finish. See the log file for details."
 ERR_NETWORK = "The network request failed. Check your connection and try again."
 ERR_DISK_FULL = "There is not enough free space on the destination drive."
