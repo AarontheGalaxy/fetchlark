@@ -84,7 +84,12 @@ ignore = [
 # The GUI layer is the only place allowed to import the GUI toolkit; the
 # banned-api rule below enforces that everywhere else.
 "src/fetchlark/gui/*" = ["TID251"]
-"tests/*" = ["D100", "D103", "ANN201", "ANN401", "A002", "PLR2004", "TID251"]
+# The domain exception names are part of the documented public vocabulary.
+"src/fetchlark/core/errors.py" = ["N818"]
+"tests/*" = [
+    "D100", "D102", "D103", "D105", "D107",
+    "ANN201", "ANN401", "A002", "PLR2004", "RUF012", "TID251",
+]
 
 [tool.ruff.lint.flake8-tidy-imports.banned-api]
 "PySide6".msg = "GUI toolkit imports are banned outside src/fetchlark/gui/."

@@ -1,48 +1,54 @@
 """Guard the architectural rule that the headless layers stay toolkit-free.
 
 Ruff enforces this statically via a banned-import rule; this test enforces it
-at run time, which also catches indirect imports through a helper module.
+at run time, which also catches an indirect import through a helper module.
+
+The check runs in a subprocess: importing under a patched ``__import__`` in
+this process would rebind module-level classes and break identity comparisons
+in the rest of the suite.
 """
 
 from __future__ import annotations
 
-import builtins
-import importlib
-import pkgutil
-from collections.abc import Iterator, Mapping, Sequence
-from types import ModuleType
+import subprocess
+import sys
 
 import pytest
 
 HEADLESS_PACKAGES = ("fetchlark.core", "fetchlark.config", "fetchlark.storage")
 
+_PROBE = """
+import builtins, importlib, pkgutil, sys
 
-def _module_names(package_name: str) -> Iterator[str]:
-    package = importlib.import_module(package_name)
-    yield package_name
-    for info in pkgutil.walk_packages(package.__path__, prefix=f"{package_name}."):
-        yield info.name
+package_name = sys.argv[1]
+real_import = builtins.__import__
+
+
+def guarded(name, *args, **kwargs):
+    if name.split(".")[0] == "PySide6":
+        raise SystemExit(f"{package_name} imported PySide6 via {name}")
+    return real_import(name, *args, **kwargs)
+
+
+package = importlib.import_module(package_name)
+names = [package_name] + [
+    info.name for info in pkgutil.walk_packages(package.__path__, prefix=package_name + ".")
+]
+for name in names:
+    sys.modules.pop(name, None)
+
+builtins.__import__ = guarded
+for name in names:
+    importlib.import_module(name)
+"""
 
 
 @pytest.mark.parametrize("package_name", HEADLESS_PACKAGES)
 def test_headless_layer_does_not_import_qt(package_name: str) -> None:
-    real_import = builtins.__import__
-
-    def guarded_import(
-        name: str,
-        globals: Mapping[str, object] | None = None,
-        locals: Mapping[str, object] | None = None,
-        fromlist: Sequence[str] | None = (),
-        level: int = 0,
-    ) -> ModuleType:
-        if name.split(".")[0] == "PySide6":
-            raise AssertionError(f"{package_name} must not import PySide6")
-        return real_import(name, globals, locals, fromlist, level)
-
-    modules = list(_module_names(package_name))
-    builtins.__import__ = guarded_import
-    try:
-        for module_name in modules:
-            importlib.reload(importlib.import_module(module_name))
-    finally:
-        builtins.__import__ = real_import
+    result = subprocess.run(
+        [sys.executable, "-c", _PROBE, package_name],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr or result.stdout

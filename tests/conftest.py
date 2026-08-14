@@ -29,6 +29,94 @@ def no_network(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(socket, "create_connection", _BlockedSocket)
 
 
+SAMPLE_PAYLOAD: dict[str, Any] = {
+    "id": "PLACEHOLDER",
+    "title": "Openly Licensed Sample",
+    "uploader": "Example Publisher",
+    "duration": 125.0,
+    "thumbnail": "https://example.com/thumb.jpg",
+    "extractor_key": "Generic",
+    "formats": [
+        {
+            "format_id": "sb0",
+            "ext": "mhtml",
+            "vcodec": "none",
+            "acodec": "none",
+            "height": 90,
+        },
+        {
+            "format_id": "140",
+            "ext": "m4a",
+            "vcodec": "none",
+            "acodec": "mp4a.40.2",
+            "filesize": 2_000_000,
+        },
+        {
+            "format_id": "137",
+            "ext": "mp4",
+            "vcodec": "avc1.640028",
+            "acodec": "none",
+            "height": 1080,
+            "fps": 30,
+            "filesize": 50_000_000,
+        },
+        {
+            "format_id": "136",
+            "ext": "mp4",
+            "vcodec": "avc1.4d401f",
+            "acodec": "none",
+            "height": 720,
+            "fps": 30,
+            "filesize_approx": 25_000_000,
+        },
+    ],
+}
+
+
+class FakeYoutubeDL:
+    """Stand-in for ``yt_dlp.YoutubeDL`` used as a context manager.
+
+    Instances record the options they were built with and the calls they
+    received, so tests can assert on what the core layer asked yt-dlp to do.
+    """
+
+    instances: list[FakeYoutubeDL] = []
+
+    payload: dict[str, Any] | None = SAMPLE_PAYLOAD
+    error: Exception | None = None
+
+    def __init__(self, options: dict[str, Any] | None = None) -> None:
+        self.options: dict[str, Any] = options or {}
+        self.extract_calls: list[tuple[str, bool]] = []
+        type(self).instances.append(self)
+
+    def __enter__(self) -> FakeYoutubeDL:
+        return self
+
+    def __exit__(self, *_exc: object) -> None:
+        return None
+
+    def extract_info(self, url: str, download: bool = True) -> dict[str, Any] | None:
+        self.extract_calls.append((url, download))
+        error = type(self).error
+        if error is not None:
+            raise error
+        return type(self).payload
+
+
+@pytest.fixture
+def fake_ydl(monkeypatch: pytest.MonkeyPatch) -> Iterator[type[FakeYoutubeDL]]:
+    """Replace ``YoutubeDL`` inside the extractor with a recording double."""
+
+    class Double(FakeYoutubeDL):
+        instances: list[FakeYoutubeDL] = []
+        payload: dict[str, Any] | None = SAMPLE_PAYLOAD
+        error: Exception | None = None
+
+    monkeypatch.setattr("fetchlark.core.extractor.YoutubeDL", Double)
+    yield Double
+
+
 @pytest.fixture
 def tmp_log_dir(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[Path]:
     """Redirect the application log directory into a temporary path."""

@@ -13,6 +13,17 @@ from __future__ import annotations
 APP_NAME = "Fetchlark"
 APP_TAGLINE = "A front end for the yt-dlp media library."
 
+# --- Media and format descriptions ------------------------------------------
+
+FORMAT_AUDIO_ONLY = "Audio only"
+FORMAT_RESOLUTION = "{height}p"
+FORMAT_UNKNOWN_RESOLUTION = "Unknown resolution"
+FORMAT_SIZE_SUFFIX = " ({size})"
+SIZE_UNKNOWN = "size unknown"
+DURATION_UNKNOWN = "Unknown duration"
+UPLOADER_UNKNOWN = "Unknown uploader"
+TITLE_UNKNOWN = "Untitled"
+
 # --- Errors -----------------------------------------------------------------
 
 ERR_UNSUPPORTED_URL = "That address is not supported, or is not a media page."
