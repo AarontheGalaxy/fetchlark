@@ -101,6 +101,10 @@ CLI_PROGRESS = "{title}: {percent:.1f}%  {downloaded} of {total}  {rate}  ETA {e
 CLI_PROGRESS_UNKNOWN = "{title}: {downloaded}  {rate}"
 CLI_COMPLETED = "Completed: {path}"
 CLI_ERROR = "{url}: {message}"
+CLI_WARN_FFMPEG_MISSING = (
+    "Warning: FFmpeg was not found on PATH. Reporting works without it, but downloading does not."
+)
+CLI_INTERRUPTED = "Interrupted. Removed {count} partial file(s)."
 CLI_SUMMARY_FAILURES = "{count} address(es) did not complete. See the log file for details."
 
 # --- Errors -----------------------------------------------------------------

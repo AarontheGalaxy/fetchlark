@@ -25,17 +25,32 @@ from typing import Any, TextIO
 from fetchlark import __version__, strings
 from fetchlark.config.settings import Settings, resolve_settings
 from fetchlark.core.constants import (
+    EXIT_EXTRACTION_FAILED,
     EXIT_FAILURE,
     EXIT_FFMPEG_MISSING,
+    EXIT_INTERRUPTED,
+    EXIT_NETWORK_ERROR,
     EXIT_SUCCESS,
     MAX_CONCURRENCY,
     MIN_CONCURRENCY,
     PROGRESS_STEP_PERCENT,
 )
 from fetchlark.core.downloader import run_download, validate_output_template
-from fetchlark.core.errors import FetchlarkError
+from fetchlark.core.errors import (
+    ExtractionFailed,
+    FetchlarkError,
+    FFmpegMissing,
+    NetworkError,
+    UnsupportedURL,
+)
 from fetchlark.core.extractor import build_format_spec, fetch_media_info, select_format
-from fetchlark.core.models import DownloadTask, MediaInfo, ProgressUpdate, format_size
+from fetchlark.core.models import (
+    DownloadState,
+    DownloadTask,
+    MediaInfo,
+    ProgressUpdate,
+    format_size,
+)
 from fetchlark.core.postprocess import find_ffmpeg
 from fetchlark.logging_setup import configure_logging
 
@@ -59,6 +74,17 @@ def _emit_error(message: str) -> None:
         message: The line to write, without a trailing newline.
     """
     sys.stderr.write(f"{message}\n")
+
+
+def _emit_human(message: str, *, json_mode: bool) -> None:
+    """Write a message meant for a person, keeping it out of parsed output.
+
+    Args:
+        message: The line to write, without a trailing newline.
+        json_mode: When true the line goes to standard error, so that standard
+            output carries nothing but the JSON document.
+    """
+    _emit_error(message) if json_mode else _emit(message)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -173,23 +199,39 @@ def media_info_as_json(info: MediaInfo) -> str:
 
 
 class _ProgressPrinter:
-    """Renders progress samples as periodic one-line updates.
+    """Renders progress samples, adapting to whether output is a terminal.
 
-    A sample is printed only when the completed percentage has advanced by at
-    least :data:`~fetchlark.core.constants.PROGRESS_STEP_PERCENT`, so a fast
-    download does not flood the terminal.
+    On a terminal the line is redrawn in place with a carriage return, so a
+    download occupies one line however long it runs. When output is redirected
+    — a pipe, a file, a continuous integration log — each sample is written as
+    an ordinary complete line instead, because a redrawing line becomes an
+    unreadable smear of control characters in a captured log.
+
+    In both modes a sample is skipped unless the completed percentage has
+    advanced by at least
+    :data:`~fetchlark.core.constants.PROGRESS_STEP_PERCENT`, so a fast download
+    does not flood the output.
     """
 
-    def __init__(self, title: str) -> None:
+    def __init__(self, title: str, stream: TextIO | None = None) -> None:
         """Create the printer.
 
         Args:
             title: Title shown alongside each update.
+            stream: Destination stream. Defaults to standard error, so that
+                progress never contaminates parsed standard output.
         """
         self.title = title
+        self._stream = stream if stream is not None else sys.stderr
+        self._interactive = bool(getattr(self._stream, "isatty", lambda: False)())
         # Start one step back so that the first sample always prints.
         self._last_percent = -PROGRESS_STEP_PERCENT
         self._lock = threading.Lock()
+
+    @property
+    def interactive(self) -> bool:
+        """Return whether the destination stream is a terminal."""
+        return self._interactive
 
     def __call__(self, update: ProgressUpdate) -> None:
         """Print a sample when it represents visible progress.
@@ -217,7 +259,99 @@ class _ProgressPrinter:
                     rate=update.speed_display,
                     eta=update.eta_display,
                 )
-        _emit(line, sys.stderr)
+            self._write(line)
+
+    def _write(self, line: str) -> None:
+        """Write one rendered line in whichever style the stream calls for."""
+        if self._interactive:
+            self._stream.write(f"\r{line}\x1b[K")
+        else:
+            self._stream.write(f"{line}\n")
+        self._stream.flush()
+
+    def finish(self) -> None:
+        """Close the redrawn line so later output starts on a fresh row."""
+        if self._interactive:
+            self._stream.write("\n")
+            self._stream.flush()
+
+
+def exit_code_for(error: FetchlarkError) -> int:
+    """Map a domain error onto the process exit code that reports it.
+
+    Args:
+        error: The error raised by the headless core.
+
+    Returns:
+        The exit code documented in ``docs/cli.md``. Errors with no more
+        specific code report the generic failure code.
+    """
+    if isinstance(error, NetworkError):
+        return EXIT_NETWORK_ERROR
+    if isinstance(error, ExtractionFailed | UnsupportedURL):
+        return EXIT_EXTRACTION_FAILED
+    if isinstance(error, FFmpegMissing):
+        return EXIT_FFMPEG_MISSING
+    return EXIT_FAILURE
+
+
+class PartialFileTracker:
+    """Remembers the files a run is writing, so they can be cleaned up.
+
+    yt-dlp writes to ``<name>.part`` while transferring and keeps a
+    ``<name>.ytdl`` resume record beside it. When the user interrupts a run
+    those two are meaningless on their own, so they are removed. A finished
+    file is never touched: only the two partial suffixes are deleted.
+    """
+
+    PARTIAL_SUFFIXES = (".part", ".ytdl")
+
+    def __init__(self) -> None:
+        """Create an empty tracker."""
+        self._paths: set[Path] = set()
+        self._lock = threading.Lock()
+
+    def record(self, filename: str | None) -> None:
+        """Note a file yt-dlp reported as the current target.
+
+        Args:
+            filename: The path from a progress sample, if any.
+        """
+        if not filename:
+            return
+        with self._lock:
+            self._paths.add(Path(filename))
+
+    def cleanup(self) -> list[Path]:
+        """Delete every partial file recorded so far.
+
+        Returns:
+            The paths that were removed, for logging and for tests.
+        """
+        with self._lock:
+            candidates = set(self._paths)
+        removed: list[Path] = []
+        for path in sorted(candidates):
+            for candidate in self._partials_for(path):
+                try:
+                    candidate.unlink()
+                except FileNotFoundError:
+                    continue
+                except OSError:
+                    logger.exception("Could not remove the partial file %s", candidate)
+                    continue
+                removed.append(candidate)
+                logger.info("Removed partial file %s", candidate)
+        return removed
+
+    @classmethod
+    def _partials_for(cls, path: Path) -> list[Path]:
+        """Return the partial files that belong to one reported path."""
+        base = path
+        for suffix in cls.PARTIAL_SUFFIXES:
+            if base.name.endswith(suffix):
+                base = base.with_name(base.name[: -len(suffix)])
+        return [base.with_name(base.name + suffix) for suffix in cls.PARTIAL_SUFFIXES]
 
 
 def download_one(
@@ -226,7 +360,9 @@ def download_one(
     args: argparse.Namespace,
     *,
     quiet: bool = False,
-) -> bool:
+    cancel_event: threading.Event | None = None,
+    tracker: PartialFileTracker | None = None,
+) -> int:
     """Extract, select a format and download one address.
 
     Args:
@@ -234,9 +370,11 @@ def download_one(
         settings: Effective settings supplying destination and template.
         args: Parsed arguments supplying the format criteria.
         quiet: Suppress progress and summary output.
+        cancel_event: Shared event that stops the download when set.
+        tracker: Records partial files so an interrupted run can remove them.
 
     Returns:
-        Whether the download completed successfully.
+        An exit code: ``0`` on success, otherwise the code for the failure.
     """
     try:
         info = fetch_media_info(url)
@@ -248,11 +386,11 @@ def download_one(
         )
     except FetchlarkError as exc:
         _emit_error(strings.CLI_ERROR.format(url=url, message=exc.user_message))
-        return False
+        return exit_code_for(exc)
 
     if not quiet:
-        _emit(format_media_summary(info))
-        _emit(strings.CLI_CHOSEN_FORMAT.format(label=option.label))
+        _emit_human(format_media_summary(info), json_mode=args.json)
+        _emit_human(strings.CLI_CHOSEN_FORMAT.format(label=option.label), json_mode=args.json)
 
     task = DownloadTask(
         url=url,
@@ -261,7 +399,13 @@ def download_one(
         output_template=settings.output_template,
         title=info.title,
     )
-    on_progress = None if quiet else _ProgressPrinter(info.title)
+    printer = None if quiet else _ProgressPrinter(info.title)
+
+    def on_progress(update: ProgressUpdate) -> None:
+        if tracker is not None:
+            tracker.record(update.filename)
+        if printer is not None:
+            printer(update)
 
     try:
         run_download(
@@ -269,31 +413,45 @@ def download_one(
             format_spec=build_format_spec(option),
             audio_only=option.is_audio_only,
             on_progress=on_progress,
+            cancel_event=cancel_event,
         )
     except FetchlarkError as exc:
         _emit_error(strings.CLI_ERROR.format(url=url, message=exc.user_message))
-        return False
+        return exit_code_for(exc)
+    finally:
+        if printer is not None:
+            printer.finish()
 
+    if task.state is DownloadState.CANCELLED:
+        return EXIT_INTERRUPTED
     if not quiet:
-        _emit(strings.CLI_COMPLETED.format(path=task.output_path or settings.destination))
-    return True
+        _emit_human(
+            strings.CLI_COMPLETED.format(path=task.output_path or settings.destination),
+            json_mode=args.json,
+        )
+    return EXIT_SUCCESS
 
 
-def report_one(url: str, *, as_json: bool) -> bool:
+def report_one(url: str, *, as_json: bool) -> int:
     """Print metadata for one address without downloading it.
+
+    With ``as_json`` the JSON document is the only thing written to standard
+    output; every human-readable message goes to standard error, so a caller
+    can parse the stream without filtering it.
 
     Args:
         url: The address to inspect.
         as_json: Render a JSON document instead of the format table.
 
     Returns:
-        Whether the metadata could be read.
+        An exit code: ``0`` when the metadata was read, otherwise the code for
+        the failure.
     """
     try:
         info = fetch_media_info(url)
     except FetchlarkError as exc:
         _emit_error(strings.CLI_ERROR.format(url=url, message=exc.user_message))
-        return False
+        return exit_code_for(exc)
 
     if as_json:
         _emit(media_info_as_json(info))
@@ -301,7 +459,7 @@ def report_one(url: str, *, as_json: bool) -> bool:
         _emit(format_media_summary(info))
         for line in format_format_table(info):
             _emit(line)
-    return True
+    return EXIT_SUCCESS
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -312,8 +470,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             program name.
 
     Returns:
-        ``0`` when every address succeeded, ``1`` when any failed, ``3`` when
-        FFmpeg is required but missing.
+        An exit code. See ``docs/cli.md`` for the full table: ``0`` success,
+        ``1`` generic failure, ``3`` extraction failed, ``4`` network error,
+        ``5`` FFmpeg missing, ``130`` interrupted.
     """
     parser = build_parser()
     args = parser.parse_args(argv)
@@ -331,27 +490,87 @@ def main(argv: Sequence[str] | None = None) -> int:
         return EXIT_FAILURE
 
     reporting_only = args.list_formats or args.json
-    if not reporting_only and find_ffmpeg() is None:
-        _emit_error(strings.ERR_FFMPEG_MISSING)
-        return EXIT_FFMPEG_MISSING
+    if find_ffmpeg() is None:
+        # Reporting reads metadata only, so it runs without FFmpeg -- but the
+        # warning still belongs on standard error, never in the JSON document.
+        if not reporting_only:
+            _emit_error(strings.ERR_FFMPEG_MISSING)
+            return EXIT_FFMPEG_MISSING
+        _emit_error(strings.CLI_WARN_FFMPEG_MISSING)
 
     if reporting_only:
-        results = [report_one(url, as_json=args.json) for url in args.urls]
-        return EXIT_SUCCESS if all(results) else EXIT_FAILURE
+        codes = [report_one(url, as_json=args.json) for url in args.urls]
+        return _combine(codes)
 
+    cancel_event = threading.Event()
+    tracker = PartialFileTracker()
     concurrency = max(MIN_CONCURRENCY, min(MAX_CONCURRENCY, settings.concurrency))
-    with ThreadPoolExecutor(max_workers=concurrency) as pool:
-        outcomes = list(
-            pool.map(
-                lambda url: download_one(url, settings, args, quiet=args.quiet),
-                args.urls,
-            )
+
+    def run(url: str) -> int:
+        return download_one(
+            url,
+            settings,
+            args,
+            quiet=args.quiet,
+            cancel_event=cancel_event,
+            tracker=tracker,
         )
 
-    failures = outcomes.count(False)
+    pool = ThreadPoolExecutor(max_workers=concurrency)
+    try:
+        codes = list(pool.map(run, args.urls))
+    except KeyboardInterrupt:
+        return _interrupt(cancel_event, tracker, pool, quiet=args.quiet)
+    finally:
+        pool.shutdown(wait=True)
+
+    failures = sum(1 for code in codes if code != EXIT_SUCCESS)
     if failures and not args.quiet:
         _emit_error(strings.CLI_SUMMARY_FAILURES.format(count=failures))
-    return EXIT_SUCCESS if not failures else EXIT_FAILURE
+    return _combine(codes)
+
+
+def _interrupt(
+    cancel_event: threading.Event,
+    tracker: PartialFileTracker,
+    pool: ThreadPoolExecutor,
+    *,
+    quiet: bool,
+) -> int:
+    """Stop every running download, clean up, and report the interrupt.
+
+    Args:
+        cancel_event: The shared event every download is watching.
+        tracker: Records of the partial files this run created.
+        pool: The executor to drain before deleting anything.
+        quiet: Suppress the notice printed to standard error.
+
+    Returns:
+        :data:`~fetchlark.core.constants.EXIT_INTERRUPTED`.
+    """
+    cancel_event.set()
+    logger.info("Interrupted by the user; cancelling downloads")
+    pool.shutdown(wait=True, cancel_futures=True)
+    removed = tracker.cleanup()
+    if not quiet:
+        _emit_error(strings.CLI_INTERRUPTED.format(count=len(removed)))
+    return EXIT_INTERRUPTED
+
+
+def _combine(codes: Sequence[int]) -> int:
+    """Reduce per-address exit codes to one code for the process.
+
+    Args:
+        codes: One code per address, in the order they were given.
+
+    Returns:
+        ``0`` when every address succeeded, otherwise the first specific
+        failure code, so that the most informative outcome survives.
+    """
+    failures = [code for code in codes if code != EXIT_SUCCESS]
+    if not failures:
+        return EXIT_SUCCESS
+    return failures[0]
 
 
 if __name__ == "__main__":  # pragma: no cover

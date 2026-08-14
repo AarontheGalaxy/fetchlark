@@ -33,9 +33,66 @@ fetchlark [-h] [--version] [-f FORMAT_ID] [-a] [--max-height PIXELS]
 | `-q`, `--quiet` | flag | `false` | Suppress progress and summary output. Errors are still written to standard error. |
 | `-v`, `--verbose` | flag | `false` | Write debug-level detail to the log file. Does not change terminal output. |
 
-Exit codes: `0` success, `1` at least one address failed or the template was
-unusable, `2` a usage error from the argument parser, `3` FFmpeg is required but
-was not found.
+### Exit codes
+
+| Code | Meaning |
+|---|---|
+| `0` | Every address completed. |
+| `1` | A generic failure, or at least one address did not complete — a full disk, an unusable file name template, or a transfer that failed for a reason with no more specific code. |
+| `2` | A usage error, produced by the argument parser itself: an unknown flag, or a value of the wrong type. |
+| `3` | Extraction failed: the address is not supported, or its metadata could not be read. |
+| `4` | A network error: a timeout, a refused connection, or a name that would not resolve. |
+| `5` | FFmpeg is required for the requested operation but was not found on `PATH`. |
+| `130` | Interrupted by the user with `Ctrl+C`. By convention this is 128 plus the signal number for `SIGINT`. |
+
+With several addresses, the first specific failure code wins, so the most
+informative outcome survives rather than being flattened to `1`. The codes are
+defined in `core/constants.py` as `EXIT_SUCCESS`, `EXIT_FAILURE`,
+`EXIT_USAGE`, `EXIT_EXTRACTION_FAILED`, `EXIT_NETWORK_ERROR`,
+`EXIT_FFMPEG_MISSING` and `EXIT_INTERRUPTED`.
+
+### Interrupting a run
+
+`Ctrl+C` is a clean stop, not a kill. The interrupt sets the cancellation event
+that every running download is watching, so each one stops at its next progress
+sample; the executor is then drained, and the `.part` and `.ytdl` files the run
+created are deleted before the process exits with `130`. A file that had already
+finished is never touched — only those two partial suffixes are removed.
+
+```console
+$ fetchlark "https://example.com/watch?v=PLACEHOLDER"
+Openly Licensed Sample — Example Publisher — 2:05
+Selected format: 1080p (312.0 MiB)
+^C
+Interrupted. Removed 1 partial file(s).
+$ echo $?
+130
+```
+
+### Output streams and progress rendering
+
+Standard output carries results; standard error carries everything meant for a
+person. Progress is always written to standard error, so `--json` output can be
+piped straight into a parser:
+
+```bash
+fetchlark --json "https://example.com/watch?v=PLACEHOLDER" | jq .title
+```
+
+Even when a warning is emitted — FFmpeg missing during a metadata-only run, for
+example — standard output still contains nothing but the JSON document.
+
+Progress rendering adapts to its destination:
+
+- **On a terminal**, one line is redrawn in place with a carriage return, so a
+  download occupies a single line however long it runs.
+- **When redirected** to a pipe, a file, or a continuous integration log, each
+  update is written as an ordinary complete line with no control characters, so
+  captured logs stay readable.
+
+In both modes an update is skipped unless the completed percentage advanced by
+at least five points, so a fast download does not flood the output. `--quiet`
+suppresses progress entirely.
 
 ### Worked examples
 
@@ -101,7 +158,7 @@ for another tool to consume.
 
 ```bash
 fetchlark --format 137 --quiet --verbose "https://example.com/watch?v=PLACEHOLDER"
-echo $?     # 0 on success, 1 on failure
+echo $?     # see the exit code table above
 ```
 
 Useful in scripts and scheduled jobs: nothing is written to the terminal, but

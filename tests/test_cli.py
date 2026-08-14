@@ -6,7 +6,9 @@ the network or writes a media file.
 
 from __future__ import annotations
 
+import io
 import json
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -14,8 +16,24 @@ import pytest
 
 from conftest import SAMPLE_PAYLOAD
 from fetchlark import __version__, cli, strings
-from fetchlark.core.constants import EXIT_FAILURE, EXIT_FFMPEG_MISSING, EXIT_SUCCESS
-from fetchlark.core.errors import NetworkError
+from fetchlark.config.settings import Settings
+from fetchlark.core.constants import (
+    EXIT_EXTRACTION_FAILED,
+    EXIT_FAILURE,
+    EXIT_FFMPEG_MISSING,
+    EXIT_INTERRUPTED,
+    EXIT_NETWORK_ERROR,
+    EXIT_SUCCESS,
+)
+from fetchlark.core.errors import (
+    DiskFull,
+    DownloadFailed,
+    ExtractionFailed,
+    FetchlarkError,
+    FFmpegMissing,
+    NetworkError,
+    UnsupportedURL,
+)
 from fetchlark.core.extractor import media_info_from_payload
 from fetchlark.core.models import DownloadState, DownloadTask, ProgressUpdate
 
@@ -158,7 +176,7 @@ def test_unknown_format_identifier_fails(
     recorded_downloads: list[dict[str, Any]],
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    assert cli.main(["--format", "nope", PLACEHOLDER_URL]) == EXIT_FAILURE
+    assert cli.main(["--format", "nope", PLACEHOLDER_URL]) == EXIT_EXTRACTION_FAILED
     assert recorded_downloads == []
     assert "nope" in capsys.readouterr().err
 
@@ -200,7 +218,7 @@ def test_a_failing_address_sets_the_exit_code(
         raise NetworkError
 
     monkeypatch.setattr("fetchlark.cli.run_download", raise_network_error)
-    assert cli.main([PLACEHOLDER_URL]) == EXIT_FAILURE
+    assert cli.main([PLACEHOLDER_URL]) == EXIT_NETWORK_ERROR
     assert strings.ERR_NETWORK in capsys.readouterr().err
 
 
@@ -211,7 +229,7 @@ def test_extraction_failure_sets_the_exit_code(
         raise NetworkError
 
     monkeypatch.setattr("fetchlark.cli.fetch_media_info", raise_network_error)
-    assert cli.main(["--json", PLACEHOLDER_URL]) == EXIT_FAILURE
+    assert cli.main(["--json", PLACEHOLDER_URL]) == EXIT_NETWORK_ERROR
     assert strings.ERR_NETWORK in capsys.readouterr().err
 
 
@@ -244,3 +262,194 @@ def test_progress_printer_handles_an_unknown_total(capsys: pytest.CaptureFixture
     printer = cli._ProgressPrinter("Sample")
     printer(ProgressUpdate(task_id="a", state=DownloadState.DOWNLOADING, downloaded_bytes=10))
     assert "Sample" in capsys.readouterr().err
+
+
+# --- Exit codes -------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("error", "expected"),
+    [
+        (NetworkError(), EXIT_NETWORK_ERROR),
+        (ExtractionFailed(), EXIT_EXTRACTION_FAILED),
+        (UnsupportedURL(), EXIT_EXTRACTION_FAILED),
+        (FFmpegMissing(), EXIT_FFMPEG_MISSING),
+        (DiskFull(), EXIT_FAILURE),
+        (DownloadFailed(), EXIT_FAILURE),
+    ],
+)
+def test_every_error_maps_to_its_documented_exit_code(error: FetchlarkError, expected: int) -> None:
+    assert cli.exit_code_for(error) == expected
+
+
+def test_a_download_failure_reports_the_generic_code(
+    fake_extraction: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def raise_disk_full(*_args: Any, **_kwargs: Any) -> None:
+        raise DiskFull
+
+    monkeypatch.setattr("fetchlark.cli.run_download", raise_disk_full)
+    assert cli.main([PLACEHOLDER_URL]) == EXIT_FAILURE
+
+
+def test_the_first_specific_code_survives_a_mixed_run() -> None:
+    assert cli._combine([EXIT_SUCCESS, EXIT_NETWORK_ERROR, EXIT_FAILURE]) == EXIT_NETWORK_ERROR
+    assert cli._combine([EXIT_SUCCESS, EXIT_SUCCESS]) == EXIT_SUCCESS
+
+
+# --- Interruption -----------------------------------------------------------
+
+
+def test_partial_file_tracker_removes_only_partial_files(tmp_path: Path) -> None:
+    finished = tmp_path / "video.mp4"
+    part = tmp_path / "video.mp4.part"
+    resume = tmp_path / "video.mp4.ytdl"
+    for path in (finished, part, resume):
+        path.write_text("x", encoding="utf-8")
+
+    tracker = cli.PartialFileTracker()
+    tracker.record(str(part))
+    removed = tracker.cleanup()
+
+    assert set(removed) == {part, resume}
+    assert not part.exists()
+    assert not resume.exists()
+    assert finished.exists(), "a finished file must never be deleted"
+
+
+def test_partial_file_tracker_ignores_absent_and_empty_entries(tmp_path: Path) -> None:
+    tracker = cli.PartialFileTracker()
+    tracker.record(None)
+    tracker.record(str(tmp_path / "never-written.mp4"))
+    assert tracker.cleanup() == []
+
+
+def test_interrupt_cancels_cleans_up_and_exits_130(
+    fake_extraction: None,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    destination = tmp_path / "downloads"
+    destination.mkdir()
+    part = destination / "sample.mp4.part"
+    part.write_text("partial bytes", encoding="utf-8")
+
+    seen_cancel: list[threading.Event] = []
+
+    def interrupted(task: DownloadTask, **kwargs: Any) -> DownloadTask:
+        cancel_event = kwargs["cancel_event"]
+        seen_cancel.append(cancel_event)
+        on_progress = kwargs.get("on_progress")
+        if on_progress is not None:
+            on_progress(
+                ProgressUpdate(
+                    task_id=task.task_id,
+                    state=DownloadState.DOWNLOADING,
+                    downloaded_bytes=10,
+                    total_bytes=100,
+                    filename=str(part),
+                )
+            )
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr("fetchlark.cli.run_download", interrupted)
+
+    assert cli.main(["--dest", str(destination), PLACEHOLDER_URL]) == EXIT_INTERRUPTED
+    assert not part.exists(), "the partial file should have been removed"
+    assert seen_cancel and seen_cancel[0].is_set(), "the cancel event should have been set"
+    assert "Interrupted" in capsys.readouterr().err
+
+
+def test_a_cancelled_task_reports_the_interrupt_code(
+    fake_extraction: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def cancelled(task: DownloadTask, **_kwargs: Any) -> DownloadTask:
+        task.state = DownloadState.CANCELLED
+        return task
+
+    monkeypatch.setattr("fetchlark.cli.run_download", cancelled)
+    assert cli.main([PLACEHOLDER_URL]) == EXIT_INTERRUPTED
+
+
+# --- Progress rendering -----------------------------------------------------
+
+
+class _FakeStream(io.StringIO):
+    """A stream whose terminal-ness the test controls."""
+
+    def __init__(self, interactive: bool) -> None:
+        super().__init__()
+        self._interactive = interactive
+
+    def isatty(self) -> bool:
+        return self._interactive
+
+
+def _drive(printer: cli._ProgressPrinter) -> None:
+    for downloaded in (10, 50, 100):
+        printer(
+            ProgressUpdate(
+                task_id="a",
+                state=DownloadState.DOWNLOADING,
+                downloaded_bytes=downloaded,
+                total_bytes=100,
+            )
+        )
+    printer.finish()
+
+
+def test_progress_redraws_one_line_on_a_terminal() -> None:
+    stream = _FakeStream(interactive=True)
+    printer = cli._ProgressPrinter("Sample", stream)
+    assert printer.interactive is True
+
+    _drive(printer)
+    written = stream.getvalue()
+
+    assert written.count("\r") == 3, "each sample should redraw in place"
+    assert written.count("\n") == 1, "only the closing newline should be written"
+
+
+def test_progress_writes_plain_lines_when_redirected() -> None:
+    stream = _FakeStream(interactive=False)
+    printer = cli._ProgressPrinter("Sample", stream)
+    assert printer.interactive is False
+
+    _drive(printer)
+    written = stream.getvalue()
+
+    assert "\r" not in written, "a redirected stream must not receive control characters"
+    assert "\x1b" not in written
+    assert len(written.strip().splitlines()) == 3, "one complete line per update"
+
+
+# --- Stream separation ------------------------------------------------------
+
+
+def test_json_stays_parseable_while_a_warning_is_emitted(
+    fake_extraction: None, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr("fetchlark.cli.find_ffmpeg", lambda: None)
+
+    assert cli.main(["--json", PLACEHOLDER_URL]) == EXIT_SUCCESS
+
+    captured = capsys.readouterr()
+    payload = json.loads(captured.out)
+    assert payload["title"] == INFO.title
+    assert "FFmpeg" in captured.err, "the warning belongs on standard error"
+
+
+def test_human_messages_stay_off_stdout_in_json_mode(
+    fake_extraction: None,
+    recorded_downloads: list[dict[str, Any]],
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    cli.download_one(
+        PLACEHOLDER_URL,
+        Settings.defaults(),
+        cli.build_parser().parse_args(["--json", PLACEHOLDER_URL]),
+    )
+    captured = capsys.readouterr()
+    assert captured.out == "", "nothing human-readable may reach stdout in JSON mode"
+    assert INFO.title in captured.err

@@ -114,7 +114,9 @@ addopts = "-q --strict-markers"
 
 [tool.coverage.run]
 branch = true
-source = ["src/fetchlark/core", "src/fetchlark/config", "src/fetchlark/storage"]
+# storage/ is an empty package until the history feature lands; measuring it
+# would report a meaningless 100%. Add it back with the first module.
+source = ["src/fetchlark/core", "src/fetchlark/config"]
 
 [tool.coverage.report]
 exclude_lines = ["pragma: no cover", "if TYPE_CHECKING:", "raise NotImplementedError"]

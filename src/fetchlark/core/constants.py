@@ -46,8 +46,25 @@ SECONDS_PER_HOUR: Final = 3600
 # --- Process exit codes -----------------------------------------------------
 
 EXIT_SUCCESS: Final = 0
+"""Every address completed."""
+
 EXIT_FAILURE: Final = 1
-EXIT_FFMPEG_MISSING: Final = 3
+"""A generic failure, or at least one address did not complete."""
+
+EXIT_USAGE: Final = 2
+"""A usage error. Produced by argparse itself, listed here for documentation."""
+
+EXIT_EXTRACTION_FAILED: Final = 3
+"""Metadata could not be read for an address."""
+
+EXIT_NETWORK_ERROR: Final = 4
+"""The request failed at the transport level."""
+
+EXIT_FFMPEG_MISSING: Final = 5
+"""FFmpeg is required for the requested operation but is not on PATH."""
+
+EXIT_INTERRUPTED: Final = 130
+"""The user interrupted the run, by convention 128 + SIGINT."""
 
 # --- Command-line reporting -------------------------------------------------
 

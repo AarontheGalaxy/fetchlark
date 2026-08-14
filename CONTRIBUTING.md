@@ -88,6 +88,8 @@ failures and total coverage at or above 80%.
   blocked by an autouse fixture. A test that needs a real request is a test
   that needs redesigning.
 - New behaviour in `core/`, `config/` or `storage/` ships with unit tests.
+  `storage/` is empty today and excluded from the coverage scope; the first
+  module added there should be put back into `[tool.coverage.run] source`.
 
 ## Documentation expectations
 
