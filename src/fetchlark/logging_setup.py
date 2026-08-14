@@ -9,8 +9,10 @@ messages taken from :mod:`fetchlark.strings`.
 from __future__ import annotations
 
 import logging
+import sys
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
+from types import TracebackType
 
 from platformdirs import user_log_path
 
@@ -60,5 +62,25 @@ def configure_logging(*, verbose: bool = False) -> Path:
     root.addHandler(handler)
     root.setLevel(logging.DEBUG if verbose else logging.INFO)
 
+    sys.excepthook = _log_unhandled_exception
+
     logging.getLogger(__name__).info(strings.LOG_STARTUP, strings.APP_NAME, __version__)
     return path
+
+
+def _log_unhandled_exception(
+    exc_type: type[BaseException],
+    exc: BaseException,
+    traceback: TracebackType | None,
+) -> None:
+    """Write an otherwise-unhandled exception to the log file with its traceback.
+
+    Args:
+        exc_type: The exception class.
+        exc: The exception instance.
+        traceback: The traceback, when one is available.
+    """
+    if issubclass(exc_type, KeyboardInterrupt):
+        sys.__excepthook__(exc_type, exc, traceback)
+        return
+    logging.getLogger(__name__).critical("Unhandled exception", exc_info=(exc_type, exc, traceback))

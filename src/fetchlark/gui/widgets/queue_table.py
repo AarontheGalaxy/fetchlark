@@ -115,6 +115,7 @@ class QueueTable(QTableWidget):
         )
         self._set_text(row, COLUMN_ETA, self._eta_text(task))
         self._set_text(row, COLUMN_SIZE, format_size(task.total_bytes))
+        self._set_row_tooltip(row, task.error_message or "")
 
         bar = self._bars.get(task.task_id)
         if bar is not None:
@@ -122,6 +123,21 @@ class QueueTable(QTableWidget):
             bar.setRange(0, PROGRESS_SCALE if percent is not None else 0)
             if percent is not None:
                 bar.setValue(int(percent))
+
+    def _set_row_tooltip(self, row: int, text: str) -> None:
+        """Attach the failure message to every cell of a row.
+
+        Only the short message is shown here; the full technical detail, with
+        the traceback, is in the log file.
+
+        Args:
+            row: The row to annotate.
+            text: The message, or an empty string to clear it.
+        """
+        for column in range(self.columnCount()):
+            item = self.item(row, column)
+            if item is not None:
+                item.setToolTip(text)
 
     @staticmethod
     def _eta_text(task: DownloadTask) -> str:

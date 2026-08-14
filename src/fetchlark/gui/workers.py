@@ -17,6 +17,7 @@ import threading
 
 from PySide6.QtCore import QObject, QRunnable, QThreadPool, Signal
 
+from fetchlark import strings
 from fetchlark.core.downloader import run_download
 from fetchlark.core.errors import FetchlarkError
 from fetchlark.core.extractor import fetch_media_info
@@ -52,6 +53,10 @@ class ExtractionWorker(QRunnable):
         except FetchlarkError as exc:
             logger.warning("Extraction failed for %s: %s", self.url, exc)
             self.signals.failed.emit(exc.user_message)
+            return
+        except Exception:  # a worker must never crash the interface
+            logger.exception("Unexpected error while extracting %s", self.url)
+            self.signals.failed.emit(strings.ERR_UNEXPECTED)
             return
         self.signals.finished.emit(info)
 
@@ -102,6 +107,12 @@ class DownloadWorker(QRunnable):
             )
         except FetchlarkError as exc:
             self.signals.failed.emit(self.task.task_id, exc.user_message)
+            return
+        except Exception:  # a worker must never crash the interface
+            logger.exception("Unexpected error while downloading %s", self.task.url)
+            self.task.state = DownloadState.FAILED
+            self.task.error_message = strings.ERR_UNEXPECTED
+            self.signals.failed.emit(self.task.task_id, strings.ERR_UNEXPECTED)
             return
         self.signals.finished.emit(self.task.task_id)
 
