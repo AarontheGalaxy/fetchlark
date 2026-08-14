@@ -117,6 +117,43 @@ def fake_ydl(monkeypatch: pytest.MonkeyPatch) -> Iterator[type[FakeYoutubeDL]]:
     yield Double
 
 
+class FakeDownloadYoutubeDL(FakeYoutubeDL):
+    """Double that replays a scripted progress sequence through the hooks.
+
+    ``events`` are passed to every registered progress hook in order, so tests
+    can drive the real hook code, including its cancellation check.
+    """
+
+    events: list[dict[str, Any]] = []
+    result: dict[str, Any] | None = None
+
+    def extract_info(self, url: str, download: bool = True) -> dict[str, Any] | None:
+        self.extract_calls.append((url, download))
+        error = type(self).error
+        for event in type(self).events:
+            for hook in self.options.get("progress_hooks", []):
+                hook(event)
+        if error is not None:
+            raise error
+        return type(self).result
+
+
+@pytest.fixture
+def fake_download_ydl(
+    monkeypatch: pytest.MonkeyPatch,
+) -> Iterator[type[FakeDownloadYoutubeDL]]:
+    """Replace ``YoutubeDL`` inside the downloader with a scriptable double."""
+
+    class Double(FakeDownloadYoutubeDL):
+        instances: list[FakeYoutubeDL] = []
+        events: list[dict[str, Any]] = []
+        error: Exception | None = None
+        result: dict[str, Any] | None = None
+
+    monkeypatch.setattr("fetchlark.core.downloader.YoutubeDL", Double)
+    yield Double
+
+
 @pytest.fixture
 def tmp_log_dir(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[Path]:
     """Redirect the application log directory into a temporary path."""

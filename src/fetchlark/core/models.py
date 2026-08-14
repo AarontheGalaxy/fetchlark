@@ -162,6 +162,50 @@ class DownloadState(Enum):
         }
 
 
+@dataclass(frozen=True, slots=True)
+class ProgressUpdate:
+    """One immutable progress sample, safe to hand to another thread.
+
+    Attributes:
+        task_id: Identifier of the task the sample belongs to.
+        state: The task's state at the moment of the sample.
+        downloaded_bytes: Bytes written so far.
+        total_bytes: Expected total, when the server reports one.
+        speed_bytes_per_second: Current transfer rate, when known.
+        eta_seconds: Estimated seconds remaining, when known.
+        filename: Path currently being written, when known.
+    """
+
+    task_id: str
+    state: DownloadState
+    downloaded_bytes: int = 0
+    total_bytes: int | None = None
+    speed_bytes_per_second: float | None = None
+    eta_seconds: int | None = None
+    filename: str | None = None
+
+    @property
+    def percent(self) -> float | None:
+        """Return completion as a percentage, or ``None`` if the total is unknown."""
+        if not self.total_bytes:
+            return None
+        return min(100.0, self.downloaded_bytes / self.total_bytes * 100.0)
+
+    @property
+    def speed_display(self) -> str:
+        """Return the transfer rate as a human-readable string."""
+        if self.speed_bytes_per_second is None:
+            return strings.RATE_UNKNOWN
+        return strings.RATE_TEMPLATE.format(size=format_size(int(self.speed_bytes_per_second)))
+
+    @property
+    def eta_display(self) -> str:
+        """Return the remaining time as a clock-style string."""
+        if self.eta_seconds is None:
+            return strings.ETA_UNKNOWN
+        return format_duration(self.eta_seconds)
+
+
 @dataclass(slots=True)
 class DownloadTask:
     """A queued download and its mutable progress.
@@ -202,3 +246,18 @@ class DownloadTask:
         if not self.total_bytes:
             return None
         return min(100.0, self.downloaded_bytes / self.total_bytes * 100.0)
+
+    def apply(self, update: ProgressUpdate) -> None:
+        """Copy a progress sample into this task.
+
+        Args:
+            update: The sample to apply. A sample belonging to another task is
+                ignored, so a stale signal cannot corrupt the queue.
+        """
+        if update.task_id != self.task_id:
+            return
+        self.state = update.state
+        self.downloaded_bytes = update.downloaded_bytes
+        self.total_bytes = update.total_bytes
+        self.speed_bytes_per_second = update.speed_bytes_per_second
+        self.eta_seconds = update.eta_seconds

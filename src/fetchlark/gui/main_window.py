@@ -1,31 +1,182 @@
-"""Main application window and the graphical entry point."""
+"""Main application window and the graphical entry point.
+
+The window owns the widgets and the queue. It never performs work itself: it
+hands addresses to :class:`~fetchlark.gui.workers.ExtractionWorker` and tasks
+to :class:`~fetchlark.gui.workers.DownloadQueue`, and updates the table when
+their signals arrive on the main thread.
+"""
 
 from __future__ import annotations
 
+import logging
 import sys
+from typing import Final
 
-from PySide6.QtWidgets import QApplication, QLabel, QMainWindow, QVBoxLayout, QWidget
+from PySide6.QtCore import QThreadPool
+from PySide6.QtWidgets import (
+    QApplication,
+    QHBoxLayout,
+    QMainWindow,
+    QMessageBox,
+    QPushButton,
+    QVBoxLayout,
+    QWidget,
+)
 
 from fetchlark import strings
+from fetchlark.config.settings import Settings, resolve_settings
+from fetchlark.core.extractor import build_format_spec
+from fetchlark.core.models import DownloadTask, MediaInfo, ProgressUpdate
+from fetchlark.core.postprocess import find_ffmpeg
+from fetchlark.gui.widgets.format_selector import FormatSelector
+from fetchlark.gui.widgets.queue_table import QueueTable
+from fetchlark.gui.widgets.url_bar import UrlBar
+from fetchlark.gui.workers import DownloadQueue, ExtractionWorker
 from fetchlark.logging_setup import configure_logging
 
-WINDOW_MIN_WIDTH = 900
-WINDOW_MIN_HEIGHT = 560
+logger = logging.getLogger(__name__)
+
+WINDOW_MIN_WIDTH: Final = 900
+WINDOW_MIN_HEIGHT: Final = 560
+LAYOUT_SPACING: Final = 8
 
 
 class MainWindow(QMainWindow):
-    """Top-level window hosting the URL bar, queue and status area."""
+    """Top-level window hosting the address bar, format list and queue."""
 
-    def __init__(self) -> None:
-        """Build the window and its child widgets."""
+    def __init__(self, settings: Settings | None = None) -> None:
+        """Build the window and connect the queue.
+
+        Args:
+            settings: Effective settings. Resolved from disk and the
+                environment when omitted.
+        """
         super().__init__()
+        self.settings = settings or resolve_settings()
         self.setWindowTitle(strings.APP_NAME)
         self.setMinimumSize(WINDOW_MIN_WIDTH, WINDOW_MIN_HEIGHT)
 
+        self.url_bar = UrlBar(self)
+        self.format_selector = FormatSelector(self)
+        self.queue_table = QueueTable(self)
+        self.add_button = QPushButton(strings.BUTTON_ADD_TO_QUEUE, self)
+        self.add_button.setEnabled(False)
+
+        buttons = QHBoxLayout()
+        buttons.addStretch(1)
+        buttons.addWidget(self.add_button)
+
         central = QWidget(self)
         layout = QVBoxLayout(central)
-        layout.addWidget(QLabel(strings.APP_TAGLINE, central))
+        layout.setSpacing(LAYOUT_SPACING)
+        layout.addWidget(self.url_bar)
+        layout.addWidget(self.format_selector)
+        layout.addLayout(buttons)
+        layout.addWidget(self.queue_table, stretch=1)
         self.setCentralWidget(central)
+
+        self.queue = DownloadQueue(self.settings.concurrency, self)
+        self._current_info: MediaInfo | None = None
+
+        self.url_bar.submitted.connect(self.fetch_details)
+        self.add_button.clicked.connect(self.add_selected_to_queue)
+        self.queue.progress.connect(self.on_progress)
+        self.queue.task_finished.connect(self.on_task_finished)
+        self.queue.task_failed.connect(self.on_task_failed)
+
+        self.statusBar().showMessage(strings.STATUS_READY)
+
+    def fetch_details(self, url: str) -> None:
+        """Start metadata extraction for an address on the thread pool.
+
+        Args:
+            url: The address the user submitted.
+        """
+        self.url_bar.set_busy(True)
+        self.statusBar().showMessage(strings.STATUS_FETCHING.format(url=url))
+        worker = ExtractionWorker(url)
+        worker.signals.finished.connect(self.on_details_ready)
+        worker.signals.failed.connect(self.on_details_failed)
+        QThreadPool.globalInstance().start(worker)
+
+    def on_details_ready(self, info: MediaInfo) -> None:
+        """Display extracted metadata and enable queueing.
+
+        Args:
+            info: The metadata returned by the extraction worker.
+        """
+        self.url_bar.set_busy(False)
+        self._current_info = info
+        self.format_selector.load(info)
+        self.add_button.setEnabled(bool(info.formats))
+        self.statusBar().showMessage(strings.STATUS_READY)
+
+    def on_details_failed(self, message: str) -> None:
+        """Report a failed extraction to the user.
+
+        Args:
+            message: Short, human-readable message from the domain error.
+        """
+        self.url_bar.set_busy(False)
+        self.format_selector.clear()
+        self.add_button.setEnabled(False)
+        self.statusBar().showMessage(strings.STATUS_READY)
+        QMessageBox.warning(self, strings.APP_NAME, message)
+
+    def add_selected_to_queue(self) -> None:
+        """Queue the loaded item in the selected format."""
+        info = self._current_info
+        option = self.format_selector.selected_format()
+        if info is None or option is None:
+            return
+
+        task = DownloadTask(
+            url=info.url,
+            destination=self.settings.destination,
+            format_id=option.format_id,
+            output_template=self.settings.output_template,
+            title=info.title,
+        )
+        self.queue_table.add_task(task, option.label)
+        self.queue.submit(
+            task,
+            format_spec=build_format_spec(option),
+            audio_only=option.is_audio_only,
+        )
+        self.statusBar().showMessage(strings.STATUS_QUEUED.format(title=info.title))
+
+    def on_progress(self, update: ProgressUpdate) -> None:
+        """Redraw a row from a progress sample.
+
+        Args:
+            update: The sample emitted by a download worker.
+        """
+        task = self.queue.task(update.task_id)
+        if task is not None:
+            self.queue_table.update_task(task)
+
+    def on_task_finished(self, task_id: str) -> None:
+        """Redraw a row once its download has finished.
+
+        Args:
+            task_id: Identifier of the finished task.
+        """
+        task = self.queue.task(task_id)
+        if task is not None:
+            self.queue_table.update_task(task)
+
+    def on_task_failed(self, task_id: str, message: str) -> None:
+        """Redraw a failed row and show the short message.
+
+        Args:
+            task_id: Identifier of the failed task.
+            message: Short, human-readable message from the domain error.
+        """
+        task = self.queue.task(task_id)
+        if task is not None:
+            task.error_message = message
+            self.queue_table.update_task(task)
+        QMessageBox.warning(self, strings.APP_NAME, message)
 
 
 def main() -> int:
@@ -34,10 +185,17 @@ def main() -> int:
     Returns:
         The Qt application exit code.
     """
-    configure_logging()
+    settings = resolve_settings()
+    configure_logging(verbose=settings.verbose_logging)
+
     app = QApplication(sys.argv)
     app.setApplicationName(strings.APP_NAME)
-    window = MainWindow()
+
+    if find_ffmpeg() is None:
+        logger.error("FFmpeg was not found on PATH")
+        QMessageBox.critical(None, strings.APP_NAME, strings.ERR_FFMPEG_MISSING)
+
+    window = MainWindow(settings)
     window.show()
     return app.exec()
 

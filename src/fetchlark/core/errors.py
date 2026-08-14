@@ -47,6 +47,12 @@ class ExtractionFailed(FetchlarkError):
     default_message = strings.ERR_EXTRACTION_FAILED
 
 
+class DownloadFailed(FetchlarkError):
+    """The transfer failed for a reason that is not covered more precisely."""
+
+    default_message = strings.ERR_DOWNLOAD_FAILED
+
+
 class NetworkError(FetchlarkError):
     """A transport-level failure: timeout, refused connection, DNS failure."""
 
