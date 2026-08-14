@@ -11,6 +11,8 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from PySide6.QtGui import QCloseEvent
+from PySide6.QtWidgets import QMessageBox
 from pytestqt.qtbot import QtBot
 
 from conftest import SAMPLE_PAYLOAD
@@ -212,3 +214,86 @@ def test_resume_is_ignored_for_a_running_task(task: DownloadTask) -> None:
     queue.resume(task.task_id)
     queue.resume("unknown-id")
     assert task.state is DownloadState.DOWNLOADING
+
+
+# --- Closing the window -----------------------------------------------------
+
+
+def _window(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Any:
+    """Build a main window whose settings never touch the user's own."""
+    from fetchlark.config.settings import Settings
+    from fetchlark.gui.main_window import MainWindow
+
+    monkeypatch.setattr("fetchlark.gui.main_window.find_ffmpeg", lambda: "/usr/bin/ffmpeg")
+    return MainWindow(Settings(destination=tmp_path, concurrency=1))
+
+
+def test_closing_with_no_running_tasks_just_closes(
+    qtbot: QtBot, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    asked: list[str] = []
+    monkeypatch.setattr(
+        "fetchlark.gui.main_window.QMessageBox.question",
+        lambda *args, **kwargs: asked.append("asked"),
+    )
+    window = _window(monkeypatch, tmp_path)
+    qtbot.addWidget(window)
+
+    event = QCloseEvent()
+    window.closeEvent(event)
+
+    assert event.isAccepted()
+    assert asked == [], "there was nothing to confirm"
+
+
+def test_declining_the_confirmation_keeps_the_window_open(
+    qtbot: QtBot, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, task: DownloadTask
+) -> None:
+    monkeypatch.setattr(
+        "fetchlark.gui.main_window.QMessageBox.question",
+        lambda *args, **kwargs: QMessageBox.StandardButton.No,
+    )
+    window = _window(monkeypatch, tmp_path)
+    qtbot.addWidget(window)
+    window.queue._tasks[task.task_id] = task
+    window.queue._cancels[task.task_id] = threading.Event()
+
+    event = QCloseEvent()
+    window.closeEvent(event)
+
+    assert not event.isAccepted(), "the window must stay open"
+    assert task.state is DownloadState.QUEUED, "nothing may be cancelled"
+    assert not window.queue._cancels[task.task_id].is_set()
+
+
+def test_confirming_cancels_drains_and_removes_partial_files(
+    qtbot: QtBot, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, task: DownloadTask
+) -> None:
+    monkeypatch.setattr(
+        "fetchlark.gui.main_window.QMessageBox.question",
+        lambda *args, **kwargs: QMessageBox.StandardButton.Yes,
+    )
+    part = tmp_path / "sample.mp4.part"
+    part.write_text("partial", encoding="utf-8")
+
+    window = _window(monkeypatch, tmp_path)
+    qtbot.addWidget(window)
+    window.queue._tasks[task.task_id] = task
+    window.queue._cancels[task.task_id] = threading.Event()
+    window.queue._on_worker_progress(
+        ProgressUpdate(
+            task_id=task.task_id,
+            state=DownloadState.DOWNLOADING,
+            downloaded_bytes=1,
+            total_bytes=100,
+            filename=str(part),
+        )
+    )
+
+    event = QCloseEvent()
+    window.closeEvent(event)
+
+    assert event.isAccepted()
+    assert window.queue._cancels[task.task_id].is_set(), "the queue must be cancelled"
+    assert task.state is DownloadState.CANCELLED
+    assert not part.exists(), "partial files are removed on close"

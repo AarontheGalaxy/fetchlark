@@ -349,22 +349,44 @@ def run_download(
         task.error_message = strings.ERR_UNSAFE_OUTPUT_PATH
         raise UnsafeOutputPath
 
+    try:
+        task.output_path = _resolve_output_path(task, payload)
+    except UnsafeOutputPath:
+        task.state = DownloadState.FAILED
+        task.error_message = strings.ERR_UNSAFE_OUTPUT_PATH
+        raise
+
     task.state = DownloadState.COMPLETED
-    task.output_path = _resolve_output_path(task, payload)
     logger.info("Download %s completed: %s", task.task_id, task.output_path)
     return task
 
 
 def _resolve_output_path(task: DownloadTask, payload: object) -> Path | None:
-    """Read the finished file's path out of the extraction payload, if present."""
+    """Read the finished file's path out of the payload and re-check it.
+
+    Post-processing can rename the file -- audio extraction and merging both
+    change the extension -- so the path reported at the end is not the one
+    checked before the transfer. It is verified again here, which catches a
+    post-processor that moved the file somewhere else entirely.
+
+    Args:
+        task: The task that has just finished.
+        payload: Whatever ``extract_info`` returned.
+
+    Returns:
+        The finished file's path, or ``None`` when nothing was reported.
+
+    Raises:
+        UnsafeOutputPath: The reported path lies outside the destination.
+    """
     if not isinstance(payload, dict):
         return None
     requested = payload.get("requested_downloads")
     if isinstance(requested, list) and requested:
         first = requested[0]
         if isinstance(first, dict) and first.get("filepath"):
-            return Path(str(first["filepath"]))
+            return ensure_within(task.destination, Path(str(first["filepath"])))
     filename = payload.get("_filename")
     if filename:
-        return Path(str(filename))
+        return ensure_within(task.destination, Path(str(filename)))
     return task.output_path

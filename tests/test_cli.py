@@ -38,6 +38,7 @@ from fetchlark.core.errors import (
 )
 from fetchlark.core.extractor import media_info_from_payload
 from fetchlark.core.models import DownloadState, DownloadTask, ProgressUpdate
+from fetchlark.core.paths import PartialFileTracker
 
 PLACEHOLDER_URL = "https://example.com/watch?v=PLACEHOLDER"
 OTHER_URL = "https://example.com/watch?v=SECOND"
@@ -309,7 +310,7 @@ def test_partial_file_tracker_removes_only_partial_files(tmp_path: Path) -> None
     for path in (finished, part, resume):
         path.write_text("x", encoding="utf-8")
 
-    tracker = cli.PartialFileTracker()
+    tracker = PartialFileTracker()
     tracker.record(str(part))
     removed = tracker.cleanup()
 
@@ -320,7 +321,7 @@ def test_partial_file_tracker_removes_only_partial_files(tmp_path: Path) -> None
 
 
 def test_partial_file_tracker_ignores_absent_and_empty_entries(tmp_path: Path) -> None:
-    tracker = cli.PartialFileTracker()
+    tracker = PartialFileTracker()
     tracker.record(None)
     tracker.record(str(tmp_path / "never-written.mp4"))
     assert tracker.cleanup() == []
@@ -493,7 +494,7 @@ def test_a_stalled_download_does_not_block_the_interrupt(
 
     part = tmp_path / "stalled.mp4.part"
     part.write_text("partial", encoding="utf-8")
-    tracker = cli.PartialFileTracker()
+    tracker = PartialFileTracker()
     tracker.record(str(part))
 
     release = threading.Event()
@@ -533,7 +534,7 @@ def test_a_second_interrupt_skips_the_wait(
 
     part = tmp_path / "second.mp4.part"
     part.write_text("partial", encoding="utf-8")
-    tracker = cli.PartialFileTracker()
+    tracker = PartialFileTracker()
     tracker.record(str(part))
 
     release = threading.Event()
@@ -559,7 +560,7 @@ def test_a_drain_that_completes_returns_without_forcing(
 ) -> None:
     pool = ThreadPoolExecutor(max_workers=1)
     futures = [pool.submit(lambda: EXIT_SUCCESS)]
-    tracker = cli.PartialFileTracker()
+    tracker = PartialFileTracker()
 
     code = cli._interrupt(threading.Event(), tracker, futures, pool, quiet=True)
     pool.shutdown(wait=True)

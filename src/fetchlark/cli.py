@@ -53,6 +53,7 @@ from fetchlark.core.models import (
     ProgressUpdate,
     format_size,
 )
+from fetchlark.core.paths import PartialFileTracker
 from fetchlark.core.postprocess import find_ffmpeg
 from fetchlark.logging_setup import configure_logging
 
@@ -295,65 +296,6 @@ def exit_code_for(error: FetchlarkError) -> int:
     if isinstance(error, FFmpegMissing):
         return EXIT_FFMPEG_MISSING
     return EXIT_FAILURE
-
-
-class PartialFileTracker:
-    """Remembers the files a run is writing, so they can be cleaned up.
-
-    yt-dlp writes to ``<name>.part`` while transferring and keeps a
-    ``<name>.ytdl`` resume record beside it. When the user interrupts a run
-    those two are meaningless on their own, so they are removed. A finished
-    file is never touched: only the two partial suffixes are deleted.
-    """
-
-    PARTIAL_SUFFIXES = (".part", ".ytdl")
-
-    def __init__(self) -> None:
-        """Create an empty tracker."""
-        self._paths: set[Path] = set()
-        self._lock = threading.Lock()
-
-    def record(self, filename: str | None) -> None:
-        """Note a file yt-dlp reported as the current target.
-
-        Args:
-            filename: The path from a progress sample, if any.
-        """
-        if not filename:
-            return
-        with self._lock:
-            self._paths.add(Path(filename))
-
-    def cleanup(self) -> list[Path]:
-        """Delete every partial file recorded so far.
-
-        Returns:
-            The paths that were removed, for logging and for tests.
-        """
-        with self._lock:
-            candidates = set(self._paths)
-        removed: list[Path] = []
-        for path in sorted(candidates):
-            for candidate in self._partials_for(path):
-                try:
-                    candidate.unlink()
-                except FileNotFoundError:
-                    continue
-                except OSError:
-                    logger.exception("Could not remove the partial file %s", candidate)
-                    continue
-                removed.append(candidate)
-                logger.info("Removed partial file %s", candidate)
-        return removed
-
-    @classmethod
-    def _partials_for(cls, path: Path) -> list[Path]:
-        """Return the partial files that belong to one reported path."""
-        base = path
-        for suffix in cls.PARTIAL_SUFFIXES:
-            if base.name.endswith(suffix):
-                base = base.with_name(base.name[: -len(suffix)])
-        return [base.with_name(base.name + suffix) for suffix in cls.PARTIAL_SUFFIXES]
 
 
 def download_one(

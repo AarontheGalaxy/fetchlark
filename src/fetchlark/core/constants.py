@@ -66,6 +66,8 @@ FALLBACK_COMPONENT: Final = "untitled"
 # --- Units ------------------------------------------------------------------
 
 BYTES_PER_KIB: Final = 1024
+MILLISECONDS: Final = 1000
+"""Milliseconds in a second, for the Qt APIs that want them."""
 SECONDS_PER_MINUTE: Final = 60
 SECONDS_PER_HOUR: Final = 3600
 

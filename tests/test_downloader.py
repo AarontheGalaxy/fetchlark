@@ -98,23 +98,25 @@ def test_successful_download_reports_progress_and_the_output_path(
         {"status": "downloading", "downloaded_bytes": 200, "total_bytes": 200},
         {"status": "finished", "downloaded_bytes": 200, "total_bytes": 200},
     ]
-    fake_download_ydl.result = {"requested_downloads": [{"filepath": str(tmp_path / "out.mp4")}]}
+    finished = task.destination / "out.mp4"
+    fake_download_ydl.result = {"requested_downloads": [{"filepath": str(finished)}]}
 
     samples: list[ProgressUpdate] = []
     run_download(task, format_spec="137", on_progress=samples.append)
 
     assert [sample.downloaded_bytes for sample in samples] == [100, 200, 200]
     assert task.state is DownloadState.COMPLETED
-    assert task.output_path == tmp_path / "out.mp4"
+    assert task.output_path == finished
     assert task.destination.is_dir()
 
 
 def test_output_path_falls_back_to_the_reported_filename(
     task: DownloadTask, fake_download_ydl: type[FakeDownloadYoutubeDL]
 ) -> None:
-    fake_download_ydl.result = {"_filename": "/tmp/fallback.mp4"}
+    fallback = task.destination / "fallback.mp4"
+    fake_download_ydl.result = {"_filename": str(fallback)}
     run_download(task, format_spec="137")
-    assert task.output_path == Path("/tmp/fallback.mp4")
+    assert task.output_path == fallback
 
 
 def test_output_path_is_none_when_nothing_is_reported(
@@ -249,7 +251,41 @@ def test_a_contained_output_path_is_allowed(
     task: DownloadTask, fake_download_ydl: type[FakeDownloadYoutubeDL]
 ) -> None:
     fake_download_ydl.filter_payload = {"id": "X", "title": "Sample", "ext": "mp4"}
-    fake_download_ydl.result = {"requested_downloads": [{"filepath": "out.mp4"}]}
+    fake_download_ydl.result = {
+        "requested_downloads": [{"filepath": str(task.destination / "out.mp4")}]
+    }
 
     run_download(task, format_spec="137")
     assert task.state is DownloadState.COMPLETED
+
+
+def test_a_post_processor_that_relocates_the_file_is_caught(
+    task: DownloadTask, fake_download_ydl: type[FakeDownloadYoutubeDL], tmp_path: Path
+) -> None:
+    # The pre-download check passed, but post-processing reports a file that
+    # ended up outside the destination -- an extraction or merge gone astray.
+    fake_download_ydl.filter_payload = {"id": "X", "title": "Sample", "ext": "mp4"}
+    fake_download_ydl.result = {
+        "requested_downloads": [{"filepath": str(tmp_path / "elsewhere" / "Sample.m4a")}]
+    }
+
+    with pytest.raises(UnsafeOutputPath):
+        run_download(task, format_spec="137")
+
+    assert task.state is DownloadState.FAILED
+    assert task.error_message == strings.ERR_UNSAFE_OUTPUT_PATH
+
+
+def test_a_renamed_extension_inside_the_destination_is_still_accepted(
+    task: DownloadTask, fake_download_ydl: type[FakeDownloadYoutubeDL]
+) -> None:
+    # Audio extraction changes the extension; that must not trip the check.
+    fake_download_ydl.filter_payload = {"id": "X", "title": "Sample", "ext": "mp4"}
+    fake_download_ydl.result = {
+        "requested_downloads": [{"filepath": str(task.destination / "Sample.m4a")}]
+    }
+
+    run_download(task, format_spec="bestaudio/best", audio_only=True)
+
+    assert task.state is DownloadState.COMPLETED
+    assert task.output_path == task.destination / "Sample.m4a"

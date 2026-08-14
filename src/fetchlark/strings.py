@@ -70,6 +70,11 @@ STATUS_FETCHING = "Reading details for {url}"
 STATUS_READY = "Ready."
 STATUS_QUEUED = "Added {title} to the queue."
 STATUS_SETTINGS_SAVED = "Settings saved."
+CONFIRM_CLOSE_TITLE = "Downloads in progress"
+CONFIRM_CLOSE = (
+    "{count} download(s) are still running. Closing now will stop them and "
+    "delete their partial files. Close anyway?"
+)
 
 # --- Command line -----------------------------------------------------------
 

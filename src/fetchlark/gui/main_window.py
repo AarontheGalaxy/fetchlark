@@ -14,6 +14,7 @@ from collections.abc import Callable
 from typing import Final
 
 from PySide6.QtCore import QThreadPool
+from PySide6.QtGui import QCloseEvent
 from PySide6.QtWidgets import (
     QApplication,
     QDialog,
@@ -27,6 +28,7 @@ from PySide6.QtWidgets import (
 
 from fetchlark import strings
 from fetchlark.config.settings import Settings, resolve_settings, save_settings
+from fetchlark.core.constants import INTERRUPT_DRAIN_TIMEOUT_SECONDS, MILLISECONDS
 from fetchlark.core.extractor import build_format_spec
 from fetchlark.core.models import DownloadTask, MediaInfo, ProgressUpdate
 from fetchlark.core.postprocess import find_ffmpeg
@@ -200,6 +202,46 @@ class MainWindow(QMainWindow):
         task = self.queue.task(task_id)
         if task is not None:
             self.queue_table.update_task(task)
+
+    def closeEvent(self, event: QCloseEvent) -> None:  # noqa: N802 - Qt's own name
+        """Stop unfinished downloads before the window closes.
+
+        Closing with work in flight is confirmed first, because cancelling
+        discards the partial files. On confirmation the queue is cancelled and
+        drained with the same bounded wait the command line uses, so a stalled
+        download cannot hold the window open.
+
+        Args:
+            event: The close event, accepted or ignored depending on the answer.
+        """
+        running = self.queue.running_tasks()
+        if not running:
+            event.accept()
+            return
+
+        answer = QMessageBox.question(
+            self,
+            strings.CONFIRM_CLOSE_TITLE,
+            strings.CONFIRM_CLOSE.format(count=len(running)),
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            event.ignore()
+            return
+
+        self.queue.cancel_all()
+        drained = self.queue.wait_for_done(int(INTERRUPT_DRAIN_TIMEOUT_SECONDS * MILLISECONDS))
+        if not drained:
+            logger.warning(
+                "Downloads did not stop within %.1f seconds; closing anyway",
+                INTERRUPT_DRAIN_TIMEOUT_SECONDS,
+            )
+        removed = self.queue.remove_partial_files()
+        logger.info(
+            "Closing with %d task(s) cancelled, %d partial file(s) removed",
+            len(running),
+            len(removed),
+        )
+        event.accept()
 
     def on_progress(self, update: ProgressUpdate) -> None:
         """Redraw a row from a progress sample.

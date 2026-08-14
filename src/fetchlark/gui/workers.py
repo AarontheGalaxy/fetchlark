@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import logging
 import threading
+from pathlib import Path
 
 from PySide6.QtCore import QObject, QRunnable, QThreadPool, Signal
 
@@ -22,6 +23,7 @@ from fetchlark.core.downloader import run_download
 from fetchlark.core.errors import FetchlarkError
 from fetchlark.core.extractor import fetch_media_info
 from fetchlark.core.models import DownloadState, DownloadTask, MediaInfo, ProgressUpdate
+from fetchlark.core.paths import PartialFileTracker
 
 logger = logging.getLogger(__name__)
 
@@ -142,6 +144,7 @@ class DownloadQueue(QObject):
         self._cancels: dict[str, threading.Event] = {}
         self._specs: dict[str, tuple[str, bool]] = {}
         self._paused: set[str] = set()
+        self._tracker = PartialFileTracker()
 
     @property
     def concurrency(self) -> int:
@@ -186,11 +189,36 @@ class DownloadQueue(QObject):
             audio_only=audio_only,
             cancel_event=cancel_event,
         )
-        worker.signals.progress.connect(self.progress)
+        worker.signals.progress.connect(self._on_worker_progress)
         worker.signals.finished.connect(self._on_worker_finished)
         worker.signals.failed.connect(self.task_failed)
         self._pool.start(worker)
         logger.info("Queued task %s (%s)", task.task_id, task.url)
+
+    def _on_worker_progress(self, update: ProgressUpdate) -> None:
+        """Record the file being written, then pass the sample on.
+
+        Args:
+            update: The sample emitted by a download worker.
+        """
+        self._tracker.record(update.filename)
+        self.progress.emit(update)
+
+    def running_tasks(self) -> list[DownloadTask]:
+        """Return the tasks that have not reached a final state.
+
+        Returns:
+            Every queued, running or paused task, in insertion order.
+        """
+        return [task for task in self._tasks.values() if not task.state.is_terminal]
+
+    def remove_partial_files(self) -> list[Path]:
+        """Delete the partial files this queue's downloads created.
+
+        Returns:
+            The paths that were removed.
+        """
+        return self._tracker.cleanup()
 
     def _on_worker_finished(self, task_id: str) -> None:
         """Settle a task's final state before re-emitting ``task_finished``.
