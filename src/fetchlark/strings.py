@@ -28,6 +28,8 @@ TITLE_UNKNOWN = "Untitled"
 
 ERR_UNSUPPORTED_URL = "That address is not supported, or is not a media page."
 ERR_EXTRACTION_FAILED = "Could not read information for that address."
+ERR_FORMAT_NOT_AVAILABLE = "The format '{format_id}' is not available for this item."
+ERR_NO_AUDIO_ONLY_FORMAT = "This item does not offer an audio-only stream."
 ERR_NETWORK = "The network request failed. Check your connection and try again."
 ERR_DISK_FULL = "There is not enough free space on the destination drive."
 ERR_FFMPEG_MISSING = (

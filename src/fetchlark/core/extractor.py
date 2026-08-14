@@ -8,6 +8,7 @@ short display message.
 from __future__ import annotations
 
 import logging
+from collections.abc import Sequence
 from typing import Any
 
 from yt_dlp import YoutubeDL
@@ -115,6 +116,74 @@ def enumerate_formats(payload: dict[str, Any]) -> tuple[FormatOption, ...]:
         acodec=best_audio.acodec if best_audio else "",
     )
     return (*video, audio_only)
+
+
+def build_format_spec(option: FormatOption) -> str:
+    """Translate a selected option into a yt-dlp format specification.
+
+    A video-only stream is paired with the best available audio track so that
+    the result has sound; yt-dlp merges the two with FFmpeg. A stream that
+    already carries both tracks is requested on its own.
+
+    Args:
+        option: The option the user selected.
+
+    Returns:
+        A format specification string suitable for the ``format`` option.
+    """
+    if option.format_id == AUDIO_ONLY_FORMAT_ID:
+        return "bestaudio/best"
+    if option.vcodec != NO_CODEC and option.acodec == NO_CODEC:
+        return f"{option.format_id}+bestaudio/{option.format_id}"
+    return option.format_id
+
+
+def select_format(
+    formats: Sequence[FormatOption],
+    *,
+    format_id: str | None = None,
+    max_height: int | None = None,
+    audio_only: bool = False,
+) -> FormatOption:
+    """Choose one option from an enumerated list.
+
+    Args:
+        formats: The options offered for the media item, best first.
+        format_id: Exact identifier to select. Takes precedence over the other
+            criteria.
+        max_height: Highest acceptable vertical resolution. The best option at
+            or below this height is chosen.
+        audio_only: Select the audio-only entry.
+
+    Returns:
+        The chosen option.
+
+    Raises:
+        ExtractionFailed: The list is empty, or nothing matches the criteria.
+    """
+    if not formats:
+        raise ExtractionFailed
+
+    if format_id is not None:
+        for option in formats:
+            if option.format_id == format_id:
+                return option
+        raise ExtractionFailed(strings.ERR_FORMAT_NOT_AVAILABLE.format(format_id=format_id))
+
+    if audio_only:
+        for option in formats:
+            if option.is_audio_only:
+                return option
+        raise ExtractionFailed(strings.ERR_NO_AUDIO_ONLY_FORMAT)
+
+    video = [option for option in formats if not option.is_audio_only]
+    if not video:
+        return formats[0]
+    if max_height is None:
+        return video[0]
+
+    within_limit = [option for option in video if (option.height or 0) <= max_height]
+    return within_limit[0] if within_limit else video[-1]
 
 
 def media_info_from_payload(url: str, payload: dict[str, Any]) -> MediaInfo:
