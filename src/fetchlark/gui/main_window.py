@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import logging
 import sys
+from collections.abc import Callable
 from typing import Final
 
 from PySide6.QtCore import QThreadPool
@@ -61,8 +62,14 @@ class MainWindow(QMainWindow):
         self.queue_table = QueueTable(self)
         self.add_button = QPushButton(strings.BUTTON_ADD_TO_QUEUE, self)
         self.add_button.setEnabled(False)
+        self.pause_button = QPushButton(strings.BUTTON_PAUSE, self)
+        self.resume_button = QPushButton(strings.BUTTON_RESUME, self)
+        self.cancel_button = QPushButton(strings.BUTTON_CANCEL, self)
 
         buttons = QHBoxLayout()
+        buttons.addWidget(self.pause_button)
+        buttons.addWidget(self.resume_button)
+        buttons.addWidget(self.cancel_button)
         buttons.addStretch(1)
         buttons.addWidget(self.add_button)
 
@@ -80,6 +87,9 @@ class MainWindow(QMainWindow):
 
         self.url_bar.submitted.connect(self.fetch_details)
         self.add_button.clicked.connect(self.add_selected_to_queue)
+        self.pause_button.clicked.connect(self.pause_selected)
+        self.resume_button.clicked.connect(self.resume_selected)
+        self.cancel_button.clicked.connect(self.cancel_selected)
         self.queue.progress.connect(self.on_progress)
         self.queue.task_finished.connect(self.on_task_finished)
         self.queue.task_failed.connect(self.on_task_failed)
@@ -144,6 +154,32 @@ class MainWindow(QMainWindow):
             audio_only=option.is_audio_only,
         )
         self.statusBar().showMessage(strings.STATUS_QUEUED.format(title=info.title))
+
+    def pause_selected(self) -> None:
+        """Pause the selected task, keeping its partial file for a resume."""
+        self._act_on_selection(self.queue.pause)
+
+    def resume_selected(self) -> None:
+        """Resume the selected paused or cancelled task."""
+        self._act_on_selection(self.queue.resume)
+
+    def cancel_selected(self) -> None:
+        """Cancel the selected task."""
+        self._act_on_selection(self.queue.cancel)
+
+    def _act_on_selection(self, action: Callable[[str], None]) -> None:
+        """Apply a queue action to the selected row and redraw it.
+
+        Args:
+            action: A queue method taking a task identifier.
+        """
+        task_id = self.queue_table.selected_task_id()
+        if task_id is None:
+            return
+        action(task_id)
+        task = self.queue.task(task_id)
+        if task is not None:
+            self.queue_table.update_task(task)
 
     def on_progress(self, update: ProgressUpdate) -> None:
         """Redraw a row from a progress sample.

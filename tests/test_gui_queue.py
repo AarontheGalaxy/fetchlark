@@ -147,3 +147,68 @@ def test_cancelling_a_queued_task_marks_it_cancelled(task: DownloadTask) -> None
     queue.cancel("unknown-id")
     queue.cancel_all()
     assert queue.tasks() == [task]
+
+
+def test_pause_marks_the_task_paused_and_keeps_it_resumable(task: DownloadTask) -> None:
+    queue = DownloadQueue(concurrency=1)
+    queue._tasks[task.task_id] = task
+    queue._cancels[task.task_id] = threading.Event()
+    queue._specs[task.task_id] = ("137", False)
+
+    queue.pause(task.task_id)
+    assert task.state is DownloadState.PAUSED
+    assert queue._cancels[task.task_id].is_set()
+
+
+def test_pause_is_ignored_for_a_finished_task(task: DownloadTask) -> None:
+    task.state = DownloadState.COMPLETED
+    queue = DownloadQueue(concurrency=1)
+    queue._tasks[task.task_id] = task
+    queue._cancels[task.task_id] = threading.Event()
+
+    queue.pause(task.task_id)
+    assert task.state is DownloadState.COMPLETED
+    queue.pause("unknown-id")
+
+
+def test_resume_resubmits_with_the_original_format(
+    qtbot: QtBot, task: DownloadTask, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen: list[str] = []
+
+    def fake_run(
+        run_task: DownloadTask,
+        *,
+        format_spec: str,
+        audio_only: bool = False,
+        on_progress: Any = None,
+        cancel_event: threading.Event | None = None,
+    ) -> DownloadTask:
+        seen.append(format_spec)
+        run_task.state = DownloadState.COMPLETED
+        return run_task
+
+    monkeypatch.setattr("fetchlark.gui.workers.run_download", fake_run)
+
+    queue = DownloadQueue(concurrency=1)
+    task.state = DownloadState.PAUSED
+    queue._tasks[task.task_id] = task
+    queue._cancels[task.task_id] = threading.Event()
+    queue._specs[task.task_id] = ("137+bestaudio/137", False)
+
+    with qtbot.waitSignal(queue.task_finished, timeout=5000):
+        queue.resume(task.task_id)
+
+    assert seen == ["137+bestaudio/137"]
+    assert queue.wait_for_done(5000)
+
+
+def test_resume_is_ignored_for_a_running_task(task: DownloadTask) -> None:
+    task.state = DownloadState.DOWNLOADING
+    queue = DownloadQueue(concurrency=1)
+    queue._tasks[task.task_id] = task
+    queue._specs[task.task_id] = ("137", False)
+
+    queue.resume(task.task_id)
+    queue.resume("unknown-id")
+    assert task.state is DownloadState.DOWNLOADING

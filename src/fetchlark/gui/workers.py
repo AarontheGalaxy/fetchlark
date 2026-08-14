@@ -129,6 +129,8 @@ class DownloadQueue(QObject):
         self._pool.setMaxThreadCount(concurrency)
         self._tasks: dict[str, DownloadTask] = {}
         self._cancels: dict[str, threading.Event] = {}
+        self._specs: dict[str, tuple[str, bool]] = {}
+        self._paused: set[str] = set()
 
     @property
     def concurrency(self) -> int:
@@ -164,6 +166,8 @@ class DownloadQueue(QObject):
         cancel_event = threading.Event()
         self._tasks[task.task_id] = task
         self._cancels[task.task_id] = cancel_event
+        self._specs[task.task_id] = (format_spec, audio_only)
+        self._paused.discard(task.task_id)
 
         worker = DownloadWorker(
             task,
@@ -172,13 +176,28 @@ class DownloadQueue(QObject):
             cancel_event=cancel_event,
         )
         worker.signals.progress.connect(self.progress)
-        worker.signals.finished.connect(self.task_finished)
+        worker.signals.finished.connect(self._on_worker_finished)
         worker.signals.failed.connect(self.task_failed)
         self._pool.start(worker)
         logger.info("Queued task %s (%s)", task.task_id, task.url)
 
+    def _on_worker_finished(self, task_id: str) -> None:
+        """Settle a task's final state before re-emitting ``task_finished``.
+
+        A worker that stopped because of a pause request reports the same
+        cancelled outcome as a real cancellation; only the queue knows which
+        of the two the user asked for.
+
+        Args:
+            task_id: Identifier of the task whose worker has returned.
+        """
+        task = self._tasks.get(task_id)
+        if task is not None and task_id in self._paused:
+            task.state = DownloadState.PAUSED
+        self.task_finished.emit(task_id)
+
     def cancel(self, task_id: str) -> None:
-        """Ask a running or queued task to stop.
+        """Ask a running or queued task to stop for good.
 
         A task that has not started yet is marked cancelled immediately; a
         running one stops at its next progress sample.
@@ -189,11 +208,47 @@ class DownloadQueue(QObject):
         event = self._cancels.get(task_id)
         if event is None:
             return
+        self._paused.discard(task_id)
         event.set()
         task = self._tasks.get(task_id)
-        if task is not None and task.state is DownloadState.QUEUED:
+        if task is not None and not task.state.is_active:
             task.state = DownloadState.CANCELLED
         logger.info("Cancellation requested for task %s", task_id)
+
+    def pause(self, task_id: str) -> None:
+        """Stop a task but keep its partial file so it can be resumed.
+
+        Args:
+            task_id: Identifier of the task to pause. Tasks that have already
+                finished are ignored.
+        """
+        task = self._tasks.get(task_id)
+        event = self._cancels.get(task_id)
+        if task is None or event is None or task.state.is_terminal:
+            return
+        self._paused.add(task_id)
+        event.set()
+        if not task.state.is_active:
+            task.state = DownloadState.PAUSED
+        logger.info("Pause requested for task %s", task_id)
+
+    def resume(self, task_id: str) -> None:
+        """Restart a paused or cancelled task from its partial file.
+
+        yt-dlp continues an existing ``.part`` file rather than starting over,
+        so a resumed task picks up close to where it stopped.
+
+        Args:
+            task_id: Identifier of the task to resume. Unknown tasks and tasks
+                that are still running are ignored.
+        """
+        task = self._tasks.get(task_id)
+        spec = self._specs.get(task_id)
+        if task is None or spec is None or task.state.is_active:
+            return
+        format_spec, audio_only = spec
+        logger.info("Resuming task %s", task_id)
+        self.submit(task, format_spec=format_spec, audio_only=audio_only)
 
     def cancel_all(self) -> None:
         """Ask every known task to stop. Used when the window closes."""
