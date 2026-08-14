@@ -42,3 +42,14 @@ NO_CODEC: Final = "none"
 BYTES_PER_KIB: Final = 1024
 SECONDS_PER_MINUTE: Final = 60
 SECONDS_PER_HOUR: Final = 3600
+
+# --- Process exit codes -----------------------------------------------------
+
+EXIT_SUCCESS: Final = 0
+EXIT_FAILURE: Final = 1
+EXIT_FFMPEG_MISSING: Final = 3
+
+# --- Command-line reporting -------------------------------------------------
+
+PROGRESS_STEP_PERCENT: Final = 5.0
+"""Minimum advance, in percentage points, between two printed progress lines."""

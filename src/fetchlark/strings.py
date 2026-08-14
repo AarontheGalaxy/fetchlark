@@ -71,6 +71,38 @@ STATUS_READY = "Ready."
 STATUS_QUEUED = "Added {title} to the queue."
 STATUS_SETTINGS_SAVED = "Settings saved."
 
+# --- Command line -----------------------------------------------------------
+
+CLI_EPILOG = (
+    "Addresses are handled by the yt-dlp library, which supports over a "
+    "thousand sites. You are responsible for complying with the terms of "
+    "service of any site you access."
+)
+CLI_GROUP_SELECTION = "Format selection"
+CLI_GROUP_OUTPUT = "Output"
+CLI_GROUP_REPORTING = "Reporting"
+
+CLI_HELP_URLS = "One or more addresses to download. Omit to print this help."
+CLI_HELP_FORMAT = "Exact format identifier to download, as listed by --list-formats."
+CLI_HELP_AUDIO_ONLY = "Download the audio-only stream instead of a video stream."
+CLI_HELP_MAX_HEIGHT = "Highest acceptable vertical resolution, in pixels."
+CLI_HELP_DEST = "Directory to write finished files to."
+CLI_HELP_TEMPLATE = "yt-dlp output template for file names."
+CLI_HELP_CONCURRENCY = "How many addresses to download at the same time."
+CLI_HELP_LIST_FORMATS = "List the available formats and exit without downloading."
+CLI_HELP_JSON = "Print metadata as JSON and exit without downloading."
+CLI_HELP_QUIET = "Suppress progress and summary output."
+CLI_HELP_VERBOSE = "Write debug-level detail to the log file."
+
+CLI_FORMAT_TABLE_HEADER = f"{'ID':<14} {'EXT':<6} {'DESCRIPTION':<28} NOTE"
+CLI_FORMAT_TABLE_ROW = "{format_id:<14} {extension:<6} {label:<28} {note}"
+CLI_CHOSEN_FORMAT = "Selected format: {label}"
+CLI_PROGRESS = "{title}: {percent:.1f}%  {downloaded} of {total}  {rate}  ETA {eta}"
+CLI_PROGRESS_UNKNOWN = "{title}: {downloaded}  {rate}"
+CLI_COMPLETED = "Completed: {path}"
+CLI_ERROR = "{url}: {message}"
+CLI_SUMMARY_FAILURES = "{count} address(es) did not complete. See the log file for details."
+
 # --- Errors -----------------------------------------------------------------
 
 ERR_UNSUPPORTED_URL = "That address is not supported, or is not a media page."
