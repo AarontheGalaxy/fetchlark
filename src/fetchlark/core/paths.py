@@ -19,6 +19,7 @@ one system stays valid when it is copied to another.
 from __future__ import annotations
 
 import logging
+import os
 import threading
 from pathlib import Path
 
@@ -137,6 +138,34 @@ def _is_structural(part: str) -> bool:
     return part in {"", ".", ".."} or not part.strip("/\\") or part.endswith(":\\")
 
 
+def is_representable(path: Path) -> bool:
+    """Return whether the file system could hold a path at all.
+
+    A path carrying a NUL byte, another control character, or a lone surrogate
+    is not a name any file system can store. Whether that is *reported* differs
+    by platform: POSIX raises ``ValueError`` out of the ``lstat`` underneath
+    :meth:`Path.resolve`, while Windows swallows it and hands the string back
+    unchanged with the NUL still in it, so containment then reduces to a string
+    comparison that happily says "inside". The check is therefore made here,
+    explicitly, rather than left to whichever exception a platform happens to
+    raise.
+
+    Args:
+        path: The path to inspect.
+
+    Returns:
+        Whether every character in the path can be stored in a file name.
+    """
+    text = str(path)
+    if any(character in _CONTROL for character in text):
+        return False
+    try:
+        os.fsencode(text)
+    except (UnicodeEncodeError, ValueError):
+        return False
+    return True
+
+
 def is_within(destination: Path, candidate: Path) -> bool:
     """Return whether a path resolves to somewhere inside a directory.
 
@@ -150,9 +179,14 @@ def is_within(destination: Path, candidate: Path) -> bool:
 
     Returns:
         Whether ``candidate`` is the destination or lies beneath it. A path the
-        system cannot even resolve -- one carrying a NUL byte, for example --
-        counts as outside, because it can never be a safe place to write.
+        file system cannot represent, or that the system cannot resolve, counts
+        as outside on every platform: it can never be a safe place to write.
     """
+    if not is_representable(candidate) or not is_representable(destination):
+        logger.warning(
+            "Refusing %s: the file system cannot represent that path", candidate.as_posix()
+        )
+        return False
     try:
         return resolve_strictly(candidate).is_relative_to(resolve_strictly(destination))
     except (ValueError, OSError):

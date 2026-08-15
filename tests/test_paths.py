@@ -22,7 +22,12 @@ from fetchlark.core.constants import (
     RESERVED_NAME_SUFFIX,
 )
 from fetchlark.core.errors import UnsafeOutputPath
-from fetchlark.core.paths import ensure_within, is_within, sanitize_component
+from fetchlark.core.paths import (
+    ensure_within,
+    is_representable,
+    is_within,
+    sanitize_component,
+)
 
 # Deliberately nasty ingredients: separators, traversal, device names, trailing
 # characters, combining marks and astral-plane characters.
@@ -202,9 +207,37 @@ def test_separators_never_survive_a_single_component() -> None:
     assert sanitize_component("/") == FALLBACK_COMPONENT
 
 
-def test_an_unresolvable_path_counts_as_outside(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    ("name", "why"),
+    [
+        ("with\x00null.mp4", "a NUL byte"),
+        ("with\x1fcontrol.mp4", "a control character"),
+        ("with\ud800surrogate.mp4", "an unpaired high surrogate"),
+    ],
+)
+def test_a_path_the_filesystem_cannot_represent_counts_as_outside(
+    tmp_path: Path, name: str, why: str
+) -> None:
+    # The property, not the mechanism: POSIX reports this by raising out of
+    # Path.resolve, while Windows swallows it and returns the string unchanged
+    # (CPython gh-106242), so the name would compare as "inside". Neither
+    # platform may accept it.
+    candidate = tmp_path / name
+
+    assert not is_representable(candidate), f"{why} is not storable in a file name"
+    assert not is_within(tmp_path, candidate)
     with pytest.raises(UnsafeOutputPath):
-        ensure_within(tmp_path, tmp_path / "with\x00null.mp4")
+        ensure_within(tmp_path, candidate)
+
+
+def test_an_unrepresentable_destination_is_refused_too(tmp_path: Path) -> None:
+    destination = tmp_path / "dest\x00"
+    assert not is_within(destination, destination / "item.mp4")
+
+
+def test_an_ordinary_path_is_representable(tmp_path: Path) -> None:
+    assert is_representable(tmp_path / "Openly Licensed Sample [ID].mp4")
+    assert is_representable(tmp_path / "日本語" / "🎬.mp4")
 
 
 def test_a_symlinked_destination_is_not_a_false_positive(tmp_path: Path) -> None:
