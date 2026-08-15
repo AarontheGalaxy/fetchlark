@@ -29,8 +29,8 @@ fetchlark = "fetchlark.cli:main"
 fetchlark-gui = "fetchlark.gui.main_window:main"
 
 [project.urls]
-Homepage = "https://github.com/example/fetchlark"
-Issues = "https://github.com/example/fetchlark/issues"
+Homepage = "https://github.com/AarontheGalaxy/fetchlark"
+Issues = "https://github.com/AarontheGalaxy/fetchlark/issues"
 
 [dependency-groups]
 dev = [

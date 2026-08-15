@@ -8,7 +8,7 @@ suite is built, and what continuous integration checks.
 ## Development setup
 
 ```bash
-git clone https://github.com/example/fetchlark.git
+git clone https://github.com/AarontheGalaxy/fetchlark.git
 cd fetchlark
 uv python install 3.12
 make install          # Windows: make install

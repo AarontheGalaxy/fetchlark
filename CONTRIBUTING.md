@@ -7,7 +7,7 @@ pull request is merged.
 ## Getting set up
 
 ```bash
-git clone https://github.com/example/fetchlark.git
+git clone https://github.com/AarontheGalaxy/fetchlark.git
 cd fetchlark
 make install
 ```

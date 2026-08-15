@@ -4,7 +4,7 @@ A graphical and command-line front end for the yt-dlp media library.
 
 [![Python](https://img.shields.io/badge/python-3.12%20%7C%203.13-blue)](https://www.python.org/downloads/)
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
-[![CI](https://github.com/example/fetchlark/actions/workflows/ci.yml/badge.svg)](https://github.com/example/fetchlark/actions/workflows/ci.yml)
+[![CI](https://github.com/AarontheGalaxy/fetchlark/actions/workflows/ci.yml/badge.svg)](https://github.com/AarontheGalaxy/fetchlark/actions/workflows/ci.yml)
 
 ---
 
@@ -173,7 +173,7 @@ curl -LsSf https://astral.sh/uv/install.sh | sh        # Linux and macOS
 # PowerShell:  irm https://astral.sh/uv/install.ps1 | iex
 
 # 2. Get the source.
-git clone https://github.com/example/fetchlark.git
+git clone https://github.com/AarontheGalaxy/fetchlark.git
 cd fetchlark
 
 # 3. Install the Python interpreter the project targets.
@@ -193,7 +193,7 @@ uv run pytest -q                  # expected: all tests pass, no failures
 ### (b) With pip and a virtual environment
 
 ```bash
-git clone https://github.com/example/fetchlark.git
+git clone https://github.com/AarontheGalaxy/fetchlark.git
 cd fetchlark
 
 python3.12 -m venv .venv
@@ -213,7 +213,7 @@ python -c "import fetchlark; print(fetchlark.__version__)"   # expected: 0.1.0
 ### (c) Editable install, for development
 
 ```bash
-git clone https://github.com/example/fetchlark.git
+git clone https://github.com/AarontheGalaxy/fetchlark.git
 cd fetchlark
 
 python3.12 -m venv .venv
