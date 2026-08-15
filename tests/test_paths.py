@@ -213,6 +213,7 @@ def test_separators_never_survive_a_single_component() -> None:
         ("with\x00null.mp4", "a NUL byte"),
         ("with\x1fcontrol.mp4", "a control character"),
         ("with\ud800surrogate.mp4", "an unpaired high surrogate"),
+        ("with\udcffsurrogate.mp4", "a surrogate-escaped byte"),
     ],
 )
 def test_a_path_the_filesystem_cannot_represent_counts_as_outside(

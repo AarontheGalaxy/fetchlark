@@ -42,6 +42,15 @@ _CONTROL = {chr(code) for code in range(32)} | {chr(127)}
 _SEPARATORS = {"/", "\\"}
 """Path separators. A component that contains one is no longer one component."""
 
+_SURROGATES = ("\ud800", "\udfff")
+"""The surrogate range. A lone surrogate is not valid text and is never stored.
+
+POSIX rejects one outright, because ``os.fsencode`` uses ``surrogateescape``
+and only the ``\udc80``-``\udcff`` band maps back to real bytes. Windows
+accepts the lot, because its ``fsencode`` uses ``surrogatepass``. The range is
+therefore rejected here so that both platforms answer the same way.
+"""
+
 _MAX_SANITISE_PASSES = 3
 """Sanitising is applied until it stops changing the value, within this bound."""
 
@@ -142,13 +151,21 @@ def is_representable(path: Path) -> bool:
     """Return whether the file system could hold a path at all.
 
     A path carrying a NUL byte, another control character, or a lone surrogate
-    is not a name any file system can store. Whether that is *reported* differs
-    by platform: POSIX raises ``ValueError`` out of the ``lstat`` underneath
-    :meth:`Path.resolve`, while Windows swallows it and hands the string back
-    unchanged with the NUL still in it, so containment then reduces to a string
-    comparison that happily says "inside". The check is therefore made here,
-    explicitly, rather than left to whichever exception a platform happens to
-    raise.
+    is not a name that can be stored portably. Every one of those is reported
+    differently by platform, which is exactly why the check lives here rather
+    than being left to whichever exception a platform happens to raise:
+
+    - A NUL makes POSIX raise ``ValueError`` from the ``lstat`` underneath
+      :meth:`Path.resolve`, while Windows swallows it (CPython gh-106242) and
+      hands back the string with the NUL still in it, so containment reduces to
+      a string comparison that answers "inside".
+    - A lone surrogate fails ``os.fsencode`` on POSIX, where the codec is
+      ``surrogateescape``, but passes on Windows, where it is
+      ``surrogatepass``.
+
+    Rejecting the surrogate range also refuses a POSIX path whose name holds
+    undecodable bytes. That is deliberate: such a path cannot be represented
+    portably, and refusing to write into it is the safe answer.
 
     Args:
         path: The path to inspect.
@@ -158,6 +175,8 @@ def is_representable(path: Path) -> bool:
     """
     text = str(path)
     if any(character in _CONTROL for character in text):
+        return False
+    if any(_SURROGATES[0] <= character <= _SURROGATES[1] for character in text):
         return False
     try:
         os.fsencode(text)
