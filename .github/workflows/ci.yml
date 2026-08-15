@@ -10,19 +10,60 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  # Qt needs an offscreen platform plugin on headless runners.
+  QT_QPA_PLATFORM: offscreen
+  # The interpreter every single-version job uses; the test job overrides it.
+  DEFAULT_PYTHON: "3.12"
+
 jobs:
-  checks:
-    name: ${{ matrix.os }} / Python ${{ matrix.python-version }}
+  lint:
+    name: Lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v3
+        with:
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+
+      - name: Sync dependencies
+        run: uv sync --dev --python ${{ env.DEFAULT_PYTHON }}
+
+      - name: ruff check
+        run: uv run ruff check .
+
+      - name: ruff format --check
+        run: uv run ruff format --check .
+
+  typecheck:
+    name: Type check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v3
+        with:
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+
+      - name: Sync dependencies
+        run: uv sync --dev --python ${{ env.DEFAULT_PYTHON }}
+
+      - name: mypy (strict)
+        run: uv run mypy
+
+  test:
+    name: Test ${{ matrix.os }} / Python ${{ matrix.python-version }}
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]
         python-version: ["3.12", "3.13"]
-
-    env:
-      # Qt needs an offscreen platform plugin on headless CI runners.
-      QT_QPA_PLATFORM: offscreen
 
     steps:
       - uses: actions/checkout@v4
@@ -31,6 +72,7 @@ jobs:
         uses: astral-sh/setup-uv@v3
         with:
           enable-cache: true
+          cache-dependency-glob: uv.lock
 
       - name: Install Qt system libraries (Linux)
         if: runner.os == 'Linux'
@@ -42,15 +84,38 @@ jobs:
             libxcb-randr0 libxcb-render-util0 libxcb-shape0 libxcb-xinerama0
 
       - name: Sync dependencies
-        run: uv sync --all-extras --dev --python ${{ matrix.python-version }}
+        run: uv sync --dev --python ${{ matrix.python-version }}
 
-      - name: Lint (ruff)
-        run: |
-          uv run ruff check .
-          uv run ruff format --check .
+      - name: pytest
+        run: >
+          uv run pytest
+          --cov --cov-report=term-missing --cov-report=xml --cov-fail-under=80
 
-      - name: Type check (mypy strict)
-        run: uv run mypy
+      - name: Upload coverage
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-${{ matrix.os }}-py${{ matrix.python-version }}
+          path: coverage.xml
+          if-no-files-found: error
+          retention-days: 14
 
-      - name: Test (pytest)
-        run: uv run pytest --cov --cov-report=term-missing --cov-fail-under=80
+  audit:
+    name: Dependency audit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v3
+        with:
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+
+      - name: Export the locked dependencies
+        run: >
+          uv export --frozen --no-emit-project --all-extras
+          --format requirements-txt --output-file requirements-locked.txt
+
+      - name: pip-audit
+        run: uvx pip-audit --strict --requirement requirements-locked.txt

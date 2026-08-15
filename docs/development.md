@@ -8,19 +8,41 @@ suite is built, and what continuous integration checks.
 ## Development setup
 
 ```bash
-# 1. Clone.
 git clone https://github.com/example/fetchlark.git
 cd fetchlark
-
-# 2. Install the target interpreter and create the environment.
 uv python install 3.12
-uv sync
-
-# 3. Install the pre-commit hooks.
-uv run pre-commit install
+make install          # Windows: make install
 ```
 
-Day-to-day commands:
+`make install` creates the environment, installs every dependency and installs
+the pre-commit hooks.
+
+## The make targets
+
+**This is the recommended workflow.** Every task has a target, and `make check`
+runs exactly what continuous integration runs, in the same order — so a green
+`make check` means a green pipeline. Windows users run `make <target>` too:
+`make.bat` in the repository root takes the same arguments.
+
+| Target | What it does | Underlying command |
+|---|---|---|
+| `make install` | Create the environment, install dependencies and hooks | `uv sync --dev` + `pre-commit install` |
+| `make run` | Start the graphical interface | `uv run python -m fetchlark` |
+| `make cli` | Show the command-line help | `uv run fetchlark --help` |
+| `make test` | Run the test suite | `uv run pytest` |
+| `make cov` | Run the suite with a coverage report and the 80% floor | `uv run pytest --cov …` |
+| `make lint` | Lint and check formatting | `uv run ruff check .` + `ruff format --check .` |
+| `make typecheck` | Type check in strict mode | `uv run mypy` |
+| `make audit` | Audit the locked dependencies for known vulnerabilities | `uv export …` + `uvx pip-audit` |
+| `make check` | **Everything CI runs, in CI's order** | `lint` → `typecheck` → `cov` → `audit` |
+| `make clean` | Remove caches, coverage output and build artefacts | — |
+| `make help` | List the targets | — |
+
+`make audit` is the only target that needs network access; the test suite
+itself never touches the network.
+
+Run `make check` before opening a pull request. The underlying commands are
+listed above if you would rather run them directly:
 
 ```bash
 uv run python -m fetchlark          # run the graphical interface
@@ -95,6 +117,12 @@ Unicode normalisation forms, and lengths either side of the truncation boundary
 of them. Both of the bugs those properties found on the first run (a `//` root
 surviving sanitising, and a NUL byte crashing path resolution) are now covered
 by named cases as well.
+
+> **[tests/README.md](../tests/README.md) is the full guide to the suite**: the
+> no-network rule and how it is enforced, both yt-dlp doubles and when to use
+> each, the shared fixtures table, where test-specific fixtures belong, and a
+> worked example of adding a test for a new core function. What follows is the
+> summary.
 
 ### Philosophy
 
@@ -200,39 +228,39 @@ uv run pytest tests/test_format_selection.py -v
 `.github/workflows/ci.yml` runs on every push to `main`, every pull request,
 and on manual dispatch. Concurrent runs for the same branch are cancelled.
 
-The matrix is four jobs: `ubuntu-latest` and `windows-latest`, each with Python
-`3.12` and `3.13`. `fail-fast` is off, so one failing combination does not hide
-the others.
+Four jobs run in parallel, and all four must pass:
 
-Each job installs uv, installs the Qt system libraries on Linux (`libegl1`,
-`libxkbcommon-x11-0`, the `libxcb-*` set), runs `uv sync`, then:
+| Job | Runs on | What it does |
+|---|---|---|
+| `lint` | ubuntu, 3.12 | `ruff check .` then `ruff format --check .` |
+| `typecheck` | ubuntu, 3.12 | `mypy` in strict mode |
+| `test` | ubuntu + windows × 3.12 + 3.13 | `pytest` with coverage and the 80% floor; uploads `coverage.xml` as an artifact per matrix cell |
+| `audit` | ubuntu, 3.12 | exports the locked dependencies and runs `pip-audit --strict` against them |
 
-1. `uv run ruff check .`
-2. `uv run ruff format --check .`
-3. `uv run mypy`
-4. `uv run pytest --cov --cov-report=term-missing --cov-fail-under=80`
+Every job that installs dependencies caches the uv environment, keyed on the
+hash of `uv.lock`. `fail-fast` is off in the test matrix, so one failing
+combination does not hide the others. `QT_QPA_PLATFORM=offscreen` is set for
+the whole workflow so widget tests run without a display, and the Linux test
+job installs the Qt system libraries (`libegl1`, `libxkbcommon-x11-0`, the
+`libxcb-*` set) that the platform plugin loads at run time.
 
-`QT_QPA_PLATFORM=offscreen` is set for the whole job so that widget tests run
-without a display.
+Coverage reports are downloadable from the run's **Artifacts** section, named
+`coverage-<os>-py<version>`, and kept for 14 days.
 
-To reproduce a failure locally, run the same four commands in the same order:
+To reproduce a failure locally, run the one command that mirrors the whole
+pipeline:
 
 ```bash
-QT_QPA_PLATFORM=offscreen uv run ruff check . \
-  && uv run ruff format --check . \
-  && uv run mypy \
-  && uv run pytest --cov --cov-report=term-missing --cov-fail-under=80
+make check
 ```
 
-To reproduce a failure specific to one interpreter, add `--python`:
+To reproduce a failure specific to one interpreter:
 
 ```bash
-uv sync --python 3.13 && uv run --python 3.13 pytest
+uv sync --dev --python 3.13 && uv run --python 3.13 pytest
 ```
 
 Failures that appear only on Windows are almost always path handling — a
-hard-coded `/`, or a `Path` compared against a string. Failures that appear only
-on Linux CI are almost always a missing Qt system library or a forgotten
+hard-coded `/`, or a `Path` compared against a string. Failures that appear
+only on Linux CI are almost always a missing Qt system library or a forgotten
 `QT_QPA_PLATFORM=offscreen`.
-
----

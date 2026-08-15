@@ -385,14 +385,16 @@ Ten entries in symptom / cause / fix form, plus the FAQ, are in
 `main` as `<type>/<short-description>` (`feat/playlist-selection`,
 `fix/eta-rounding`); write Conventional Commits (`feat:`, `fix:`, `refactor:`,
 `test:`, `docs:`, `chore:`), one per logical feature, with the application
-running at every commit; and make all four checks pass before opening a pull
+running at every commit; and make every check pass before opening a pull
 request:
 
 ```bash
-uv run ruff check . && uv run ruff format --check .
-uv run mypy
-uv run pytest --cov --cov-report=term-missing --cov-fail-under=80
+make check      # lint, type check, tests with coverage, dependency audit
 ```
+
+`make check` runs exactly what CI runs, in the same order. Windows users run
+the same command; `make.bat` takes the same targets. See
+[docs/development.md](docs/development.md) for the full target list.
 
 Reviewers look at correctness including the error paths, respect for the
 layering rule, tests for new behaviour, clean strict-mode typing, and clarity.

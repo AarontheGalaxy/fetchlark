@@ -16,6 +16,7 @@ from PySide6.QtWidgets import QMessageBox
 from pytestqt.qtbot import QtBot
 
 from conftest import SAMPLE_PAYLOAD
+from fetchlark.core.errors import DownloadFailed
 from fetchlark.core.extractor import media_info_from_payload
 from fetchlark.core.models import DownloadState, DownloadTask, ProgressUpdate
 from fetchlark.gui.widgets.format_selector import FormatSelector
@@ -297,3 +298,204 @@ def test_confirming_cancels_drains_and_removes_partial_files(
     assert window.queue._cancels[task.task_id].is_set(), "the queue must be cancelled"
     assert task.state is DownloadState.CANCELLED
     assert not part.exists(), "partial files are removed on close"
+
+
+# --- Queue behaviour under load ---------------------------------------------
+
+
+def _tasks(tmp_path: Path, count: int) -> list[DownloadTask]:
+    """Build several distinct tasks pointing at one destination."""
+    return [
+        DownloadTask(
+            url=f"{PLACEHOLDER_URL}&n={index}",
+            destination=tmp_path,
+            format_id="137",
+            output_template="%(title)s.%(ext)s",
+            title=f"Sample {index}",
+        )
+        for index in range(count)
+    ]
+
+
+def test_no_more_than_the_limit_run_at_once(
+    qtbot: QtBot, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    limit = 2
+    # A barrier of exactly `limit` proves two things at once: it cannot be
+    # crossed unless `limit` workers are inside it together, and it cannot be
+    # crossed by more, because the count is exact.
+    barrier = threading.Barrier(limit, timeout=10)
+    lock = threading.Lock()
+    active = 0
+    peak = 0
+
+    def fake_run(run_task: DownloadTask, **_kwargs: Any) -> DownloadTask:
+        nonlocal active, peak
+        with lock:
+            active += 1
+            peak = max(peak, active)
+        barrier.wait()
+        with lock:
+            active -= 1
+        run_task.state = DownloadState.COMPLETED
+        return run_task
+
+    monkeypatch.setattr("fetchlark.gui.workers.run_download", fake_run)
+
+    queue = DownloadQueue(concurrency=limit)
+    tasks = _tasks(tmp_path, 4)
+    finished: list[str] = []
+    queue.task_finished.connect(finished.append)
+
+    for task in tasks:
+        queue.submit(task, format_spec="137", audio_only=False)
+
+    assert queue.wait_for_done(10_000), "the pool did not drain"
+    qtbot.waitUntil(lambda: len(finished) == len(tasks), timeout=5000)
+
+    assert peak == limit, f"expected exactly {limit} concurrent downloads, saw {peak}"
+    assert all(task.state is DownloadState.COMPLETED for task in tasks)
+
+
+def test_cancelling_an_in_flight_task_stops_it_and_leaves_no_untracked_partial(
+    qtbot: QtBot, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    part = tmp_path / "Sample 0.mp4.part"
+    part.write_text("partial", encoding="utf-8")
+    running = threading.Event()
+
+    def fake_run(run_task: DownloadTask, **kwargs: Any) -> DownloadTask:
+        cancel_event: threading.Event = kwargs["cancel_event"]
+        on_progress = kwargs["on_progress"]
+        on_progress(
+            ProgressUpdate(
+                task_id=run_task.task_id,
+                state=DownloadState.DOWNLOADING,
+                downloaded_bytes=10,
+                total_bytes=100,
+                filename=str(part),
+            )
+        )
+        running.set()
+        # Stand in for the real progress hook, which checks between samples.
+        assert cancel_event.wait(timeout=10), "cancellation never arrived"
+        run_task.state = DownloadState.CANCELLED
+        return run_task
+
+    monkeypatch.setattr("fetchlark.gui.workers.run_download", fake_run)
+
+    queue = DownloadQueue(concurrency=1)
+    task = _tasks(tmp_path, 1)[0]
+    with qtbot.waitSignal(queue.task_finished, timeout=10_000):
+        queue.submit(task, format_spec="137", audio_only=False)
+        assert running.wait(timeout=5), "the download never started"
+        queue.cancel(task.task_id)
+
+    assert task.state is DownloadState.CANCELLED
+    # The partial file is deliberately kept so the task can be resumed, but it
+    # is tracked, so nothing is left behind once the queue is torn down.
+    assert part.exists()
+    assert queue.remove_partial_files() == [part]
+    assert not part.exists()
+
+
+def test_one_failing_task_does_not_stall_the_rest(
+    qtbot: QtBot, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def fake_run(run_task: DownloadTask, **_kwargs: Any) -> DownloadTask:
+        if run_task.title == "Sample 1":
+            run_task.state = DownloadState.FAILED
+            raise DownloadFailed
+        run_task.state = DownloadState.COMPLETED
+        return run_task
+
+    monkeypatch.setattr("fetchlark.gui.workers.run_download", fake_run)
+
+    queue = DownloadQueue(concurrency=1)
+    tasks = _tasks(tmp_path, 3)
+    finished: list[str] = []
+    failed: list[tuple[str, str]] = []
+    queue.task_finished.connect(finished.append)
+    queue.task_failed.connect(lambda task_id, message: failed.append((task_id, message)))
+
+    for task in tasks:
+        queue.submit(task, format_spec="137", audio_only=False)
+
+    assert queue.wait_for_done(10_000)
+    qtbot.waitUntil(lambda: len(finished) + len(failed) == len(tasks), timeout=5000)
+
+    assert [task.state for task in tasks] == [
+        DownloadState.COMPLETED,
+        DownloadState.FAILED,
+        DownloadState.COMPLETED,
+    ]
+    assert len(failed) == 1
+    assert failed[0][0] == tasks[1].task_id
+
+
+def test_progress_for_one_task_never_regresses(
+    qtbot: QtBot, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    steps = [0, 25, 25, 60, 100]
+
+    def fake_run(run_task: DownloadTask, **kwargs: Any) -> DownloadTask:
+        on_progress = kwargs["on_progress"]
+        for downloaded in steps:
+            update = ProgressUpdate(
+                task_id=run_task.task_id,
+                state=DownloadState.DOWNLOADING,
+                downloaded_bytes=downloaded,
+                total_bytes=100,
+            )
+            run_task.apply(update)
+            on_progress(update)
+        run_task.state = DownloadState.COMPLETED
+        return run_task
+
+    monkeypatch.setattr("fetchlark.gui.workers.run_download", fake_run)
+
+    queue = DownloadQueue(concurrency=1)
+    task = _tasks(tmp_path, 1)[0]
+    seen: list[ProgressUpdate] = []
+    queue.progress.connect(seen.append)
+
+    with qtbot.waitSignal(queue.task_finished, timeout=10_000):
+        queue.submit(task, format_spec="137", audio_only=False)
+
+    qtbot.waitUntil(lambda: len(seen) == len(steps), timeout=5000)
+
+    assert [update.task_id for update in seen] == [task.task_id] * len(steps)
+    byte_counts = [update.downloaded_bytes for update in seen]
+    assert byte_counts == sorted(byte_counts), f"progress went backwards: {byte_counts}"
+    percentages = [update.percent for update in seen]
+    assert percentages == sorted(percentages, key=lambda value: value or 0.0)
+
+
+def test_cancel_all_leaves_every_task_in_a_terminal_state(
+    qtbot: QtBot, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    started = threading.Semaphore(0)
+
+    def fake_run(run_task: DownloadTask, **kwargs: Any) -> DownloadTask:
+        cancel_event: threading.Event = kwargs["cancel_event"]
+        started.release()
+        assert cancel_event.wait(timeout=10), "cancellation never arrived"
+        run_task.state = DownloadState.CANCELLED
+        return run_task
+
+    monkeypatch.setattr("fetchlark.gui.workers.run_download", fake_run)
+
+    queue = DownloadQueue(concurrency=2)
+    tasks = _tasks(tmp_path, 4)
+    for task in tasks:
+        queue.submit(task, format_spec="137", audio_only=False)
+
+    # Wait for the two that fit the limit; the rest are still queued.
+    assert started.acquire(timeout=5)
+    assert started.acquire(timeout=5)
+
+    queue.cancel_all()
+    assert queue.wait_for_done(10_000), "the pool did not drain after cancel_all"
+
+    assert all(task.state.is_terminal for task in tasks), [t.state for t in tasks]
+    assert queue.running_tasks() == []

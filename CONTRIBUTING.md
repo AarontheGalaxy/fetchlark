@@ -9,15 +9,14 @@ pull request is merged.
 ```bash
 git clone https://github.com/example/fetchlark.git
 cd fetchlark
-uv sync
-uv run pre-commit install
+make install
 ```
 
 Verify the environment:
 
 ```bash
-uv run fetchlark --version
-uv run pytest
+make cli
+make test
 ```
 
 FFmpeg must be installed and on `PATH`. See the Requirements section of the
@@ -60,19 +59,22 @@ Rules:
 
 ## Required checks before opening a pull request
 
-Run all four locally. CI runs the same commands on Ubuntu and Windows against
-Python 3.12 and 3.13, so a local failure is a guaranteed CI failure.
+One command runs everything CI runs, in the same order:
 
 ```bash
-uv run ruff check .
-uv run ruff format --check .
-uv run mypy
-uv run pytest --cov --cov-report=term-missing --cov-fail-under=80
+make check
 ```
 
+That is `lint` (ruff check and ruff format --check), `typecheck` (mypy strict),
+`cov` (pytest with the 80% coverage floor) and `audit` (pip-audit against the
+locked dependencies). Windows users run the same command; `make.bat` takes the
+same targets. CI runs these as four parallel jobs, with the tests on Ubuntu and
+Windows against Python 3.12 and 3.13, so a local failure is a guaranteed CI
+failure.
+
 A passing run prints `All checks passed!`, `N files already formatted`,
-`Success: no issues found in N source files`, and a pytest summary line with no
-failures and total coverage at or above 80%.
+`Success: no issues found in N source files`, a pytest summary with no failures
+and coverage at or above 80%, and `No known vulnerabilities found`.
 
 ## Code expectations
 
@@ -87,7 +89,9 @@ failures and total coverage at or above 80%.
 - **Tests never touch the network.** yt-dlp is mocked; the socket module is
   blocked by an autouse fixture. A test that needs a real request is a test
   that needs redesigning.
-- New behaviour in `core/`, `config/` or `storage/` ships with unit tests.
+- New behaviour in `core/`, `config/` or `storage/` ships with unit tests. See
+  [tests/README.md](tests/README.md) for the doubles, the fixtures and a worked
+  example.
   `storage/` is empty today and excluded from the coverage scope; the first
   module added there should be put back into `[tool.coverage.run] source`.
 
