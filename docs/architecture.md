@@ -68,8 +68,8 @@ and no Qt event loop.
 - **`core/downloader.py`** — running one download. `run_download` owns the
   progress hooks, the cancellation check and the translation of yt-dlp
   exceptions into domain exceptions. It knows nothing about queues.
-- **`core/postprocess.py`** — FFmpeg. `find_ffmpeg` and `require_ffmpeg` locate
-  the binary; `postprocessor_options` decides between merging into one
+- **`core/postprocess.py`** — FFmpeg. `find_ffmpeg` locates the binary;
+  `postprocessor_options` decides between merging into one
   container and extracting audio alone, and whether to embed metadata and a
   thumbnail.
 - **`core/paths.py`** — output path safety. `sanitize_component` rewrites
@@ -77,6 +77,9 @@ and no Qt event loop.
   and bounds a component to 200 UTF-8 bytes without splitting a character;
   `ensure_within` refuses any resolved path that falls outside the resolved
   destination. Both sides are resolved through symlinks first.
+  `PartialFileTracker` records the files a run is writing so that an
+  interrupted run — `Ctrl+C` on the command line, or closing the window — can
+  delete them.
 - **`config/settings.py`** — the settings document: locating it, loading it
   defensively, validating each field, saving it, and resolving the precedence
   order between flags, environment, file and defaults.

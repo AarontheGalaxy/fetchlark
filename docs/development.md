@@ -33,32 +33,34 @@ uv run mypy                         # type check, strict mode
 uv run pre-commit run --all-files   # everything the hooks check
 ```
 
-A passing run looks like this:
+A passing run looks like this — the counts grow with the code base, so read
+the shape of each line rather than the numbers:
 
 ```
 $ uv run ruff check .
 All checks passed!
 
 $ uv run ruff format --check .
-37 files already formatted
+<N> files already formatted
 
 $ uv run mypy
-Success: no issues found in 35 source files
+Success: no issues found in <N> source files
 
 $ uv run pytest
 ........................................................................ [ 51%]
 ....................................................................     [100%]
-140 passed in 0.47s
+<N> passed in 1.45s
 ```
 
-With coverage, the summary ends:
+Every line must be present: `All checks passed!` from ruff, `already
+formatted` with no reformatting, `Success: no issues found` from mypy, and a
+pytest summary with no `failed` and no `error`. With coverage, the run ends
+with a `TOTAL` row and `Required test coverage of 80% reached.`
 
-```
-TOTAL                                 517     15    134      9    96%
-```
-
-Coverage is measured only on `core/`, `config/` and `storage/` — the layers
-that are supposed to be testable headlessly. The floor enforced in CI is 80%.
+Coverage is measured on `core/` and `config/` — the layers that are supposed
+to be testable headlessly. (`storage/` joins them when the history module
+lands.) The floor enforced in CI is 80%, and the suite currently sits well
+above it.
 
 On a headless machine, or over SSH, set `QT_QPA_PLATFORM=offscreen` before
 running the tests.

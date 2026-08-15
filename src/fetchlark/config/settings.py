@@ -14,7 +14,7 @@ from __future__ import annotations
 import json
 import logging
 import os
-from dataclasses import asdict, dataclass, replace
+from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any, Final
 
@@ -242,16 +242,3 @@ def resolve_settings(
     settings = settings_from_mapping(_from_environment(dict(environ or os.environ)), settings)
     supplied = {key: value for key, value in (overrides or {}).items() if value is not None}
     return settings_from_mapping(supplied, settings)
-
-
-def with_destination(settings: Settings, destination: Path) -> Settings:
-    """Return a copy of ``settings`` pointing at a different directory.
-
-    Args:
-        settings: The settings to copy.
-        destination: The new destination directory.
-
-    Returns:
-        A new settings object; the original is unchanged.
-    """
-    return replace(settings, destination=destination)

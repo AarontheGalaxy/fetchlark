@@ -11,7 +11,6 @@ from fetchlark.config.settings import (
     resolve_settings,
     save_settings,
     settings_from_mapping,
-    with_destination,
 )
 from fetchlark.core.constants import (
     DEFAULT_CONCURRENCY,
@@ -120,10 +119,3 @@ def test_non_numeric_environment_concurrency_is_ignored(tmp_path: Path) -> None:
         environ={"FETCHLARK_CONCURRENCY": "many"},
     )
     assert settings.concurrency == DEFAULT_CONCURRENCY
-
-
-def test_with_destination_returns_a_copy(tmp_path: Path) -> None:
-    original = Settings.defaults()
-    updated = with_destination(original, tmp_path)
-    assert updated.destination == tmp_path
-    assert original.destination != tmp_path

@@ -22,12 +22,7 @@ from fetchlark.core.constants import (
     RESERVED_NAME_SUFFIX,
 )
 from fetchlark.core.errors import UnsafeOutputPath
-from fetchlark.core.paths import (
-    ensure_within,
-    is_within,
-    sanitize_component,
-    sanitize_relative_path,
-)
+from fetchlark.core.paths import ensure_within, is_within, sanitize_component
 
 # Deliberately nasty ingredients: separators, traversal, device names, trailing
 # characters, combining marks and astral-plane characters.
@@ -156,28 +151,6 @@ def test_multi_byte_truncation_lands_on_a_character_boundary() -> None:
     assert len(result.encode("utf-8")) <= MAX_COMPONENT_BYTES
 
 
-# --- Relative paths ---------------------------------------------------------
-
-
-@given(st.lists(components, min_size=1, max_size=4))
-@SAFE_SETTINGS
-def test_sanitised_relative_paths_never_traverse(parts: list[str]) -> None:
-    result = sanitize_relative_path("/".join(parts))
-    assert ".." not in Path(result).parts
-    assert not Path(result).is_absolute()
-
-
-def test_relative_paths_keep_their_subdirectories() -> None:
-    assert sanitize_relative_path("Example Publisher/A Title.mp4") == (
-        "Example Publisher/A Title.mp4"
-    )
-
-
-def test_relative_paths_drop_traversal_segments() -> None:
-    assert sanitize_relative_path("../../etc/passwd") == "etc/passwd"
-    assert sanitize_relative_path("a/./b") == "a/b"
-
-
 # --- Containment ------------------------------------------------------------
 
 
@@ -188,9 +161,11 @@ PROPERTY_DESTINATION = Path(tempfile.mkdtemp(prefix="fetchlark-property-"))
 @SAFE_SETTINGS
 def test_a_sanitised_path_always_stays_inside_the_destination(parts: list[str]) -> None:
     destination = PROPERTY_DESTINATION
-    relative = sanitize_relative_path("/".join(parts))
-    assume(relative)
-    assert is_within(destination, destination / relative)
+    candidate = destination
+    for part in parts:
+        candidate = candidate / sanitize_component(part)
+    assume(candidate != destination)
+    assert is_within(destination, candidate)
 
 
 @pytest.mark.parametrize(
@@ -216,6 +191,15 @@ def test_a_path_inside_the_destination_is_accepted(tmp_path: Path) -> None:
 def test_control_characters_are_removed() -> None:
     assert sanitize_component("a\x00b\x1fc") == "abc"
     assert sanitize_component("\x00") == FALLBACK_COMPONENT
+
+
+def test_separators_never_survive_a_single_component() -> None:
+    assert sanitize_component("a/b") == "ab"
+    assert sanitize_component("a\\b") == "ab"
+    # The leading dots are harmless once the separators are gone: the result is
+    # one component, so it cannot traverse.
+    assert sanitize_component("../../etc/passwd") == "....etcpasswd"
+    assert sanitize_component("/") == FALLBACK_COMPONENT
 
 
 def test_an_unresolvable_path_counts_as_outside(tmp_path: Path) -> None:

@@ -12,6 +12,7 @@ from fetchlark.core.constants import (
     AUDIO_ONLY_FORMAT_ID,
     BYTES_PER_KIB,
     NO_CODEC,
+    PERCENT_SCALE,
     SECONDS_PER_HOUR,
     SECONDS_PER_MINUTE,
 )
@@ -189,7 +190,7 @@ class ProgressUpdate:
         """Return completion as a percentage, or ``None`` if the total is unknown."""
         if not self.total_bytes:
             return None
-        return min(100.0, self.downloaded_bytes / self.total_bytes * 100.0)
+        return min(PERCENT_SCALE, self.downloaded_bytes / self.total_bytes * PERCENT_SCALE)
 
     @property
     def speed_display(self) -> str:
@@ -245,7 +246,7 @@ class DownloadTask:
         """Return completion as a percentage, or ``None`` if the total is unknown."""
         if not self.total_bytes:
             return None
-        return min(100.0, self.downloaded_bytes / self.total_bytes * 100.0)
+        return min(PERCENT_SCALE, self.downloaded_bytes / self.total_bytes * PERCENT_SCALE)
 
     def apply(self, update: ProgressUpdate) -> None:
         """Copy a progress sample into this task.

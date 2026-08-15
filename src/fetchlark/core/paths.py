@@ -20,7 +20,7 @@ from __future__ import annotations
 
 import logging
 import threading
-from pathlib import Path, PurePosixPath, PureWindowsPath
+from pathlib import Path
 
 from fetchlark.core.constants import (
     FALLBACK_COMPONENT,
@@ -38,6 +38,9 @@ _TRAILING = " ."
 _CONTROL = {chr(code) for code in range(32)} | {chr(127)}
 """Control characters, including NUL, which no file system accepts in a name."""
 
+_SEPARATORS = {"/", "\\"}
+"""Path separators. A component that contains one is no longer one component."""
+
 _MAX_SANITISE_PASSES = 3
 """Sanitising is applied until it stops changing the value, within this bound."""
 
@@ -47,13 +50,17 @@ def _strip_trailing(component: str) -> str:
     return component.rstrip(_TRAILING)
 
 
-def _strip_control(component: str) -> str:
-    """Remove control characters, which no file system accepts in a name.
+def _strip_unusable(component: str) -> str:
+    """Remove characters that must never appear inside a single component.
 
-    A NUL in particular is not merely invalid: it makes the path unusable by
-    the system calls underneath :meth:`Path.resolve`.
+    Control characters are rejected by every file system, and a NUL in
+    particular makes the path unusable by the system calls underneath
+    :meth:`Path.resolve`. Separators are removed too: yt-dlp normally replaces
+    them inside field values, but this function is the guarantee, so it does
+    not rely on that happening upstream.
     """
-    return "".join(character for character in component if character not in _CONTROL)
+    unusable = _CONTROL | _SEPARATORS
+    return "".join(character for character in component if character not in unusable)
 
 
 def _is_reserved(component: str) -> bool:
@@ -101,14 +108,15 @@ def sanitize_component(component: str) -> str:
     nothing becomes :data:`~fetchlark.core.constants.FALLBACK_COMPONENT`.
 
     Args:
-        component: A single path component, with no separators of its own.
+        component: One path component. A separator inside it is removed
+            rather than honoured, so the result is always a single component.
 
     Returns:
         The sanitised component. Applying this function again changes nothing.
     """
     result = component
     for _ in range(_MAX_SANITISE_PASSES):
-        candidate = _strip_trailing(_strip_control(result))
+        candidate = _strip_trailing(_strip_unusable(result))
         if _is_reserved(candidate):
             stem, dot, extension = candidate.partition(".")
             candidate = f"{stem}{RESERVED_NAME_SUFFIX}{dot}{extension}"
@@ -117,25 +125,6 @@ def sanitize_component(component: str) -> str:
             break
         result = candidate
     return result or FALLBACK_COMPONENT
-
-
-def sanitize_relative_path(relative: str) -> str:
-    """Sanitise every component of a relative path, keeping its shape.
-
-    Separators are preserved, so a template that builds subdirectories keeps
-    doing so. Empty components, ``.`` and ``..`` are dropped rather than
-    rewritten: they carry no name of their own, and containment is enforced
-    separately by :func:`ensure_within`.
-
-    Args:
-        relative: A relative path, using either separator style.
-
-    Returns:
-        The sanitised path, using forward slashes.
-    """
-    parts = PureWindowsPath(relative).parts if "\\" in relative else PurePosixPath(relative).parts
-    cleaned = [sanitize_component(part) for part in parts if not _is_structural(part)]
-    return "/".join(cleaned)
 
 
 def _is_structural(part: str) -> bool:

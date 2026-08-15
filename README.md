@@ -187,7 +187,7 @@ Verify:
 
 ```bash
 uv run fetchlark --version        # expected: fetchlark 0.1.0
-uv run pytest -q                  # expected: 140 passed
+uv run pytest -q                  # expected: all tests pass, no failures
 ```
 
 ### (b) With pip and a virtual environment
@@ -230,7 +230,7 @@ Verify:
 
 ```bash
 python -m fetchlark --version     # expected: fetchlark 0.1.0
-pytest -q                         # expected: 140 passed
+pytest -q                         # expected: all tests pass, no failures
 mypy                              # expected: Success: no issues found
 ```
 
@@ -439,9 +439,10 @@ full text.
 Redistributing a built binary carries additional obligations under the LGPL —
 in particular the recipient's ability to relink against a modified version of
 the library, and the accompanying notices. **This project ships source only.**
-There is no release workflow, no packaged executable and no binary artefact in
-the repository. If you package Fetchlark for distribution, meeting those
-obligations is your responsibility.
+There is no release workflow, no packaged executable and no build artefact in
+the repository; the only binary files tracked are the placeholder screenshots
+under `docs/screenshots/`. If you package Fetchlark for distribution, meeting
+those obligations is your responsibility.
 
 ---
 

@@ -35,8 +35,9 @@ downloads/
 *.log.*
 *.part
 *.ytdl
-history.sqlite3
-history.sqlite3-journal
+settings.json
+*.sqlite3
+*.sqlite3-journal
 *.sqlite3-wal
 *.sqlite3-shm
 

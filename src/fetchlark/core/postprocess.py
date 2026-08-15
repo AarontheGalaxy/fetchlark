@@ -12,9 +12,6 @@ import logging
 import shutil
 from typing import Any
 
-from fetchlark import strings
-from fetchlark.core.errors import FFmpegMissing
-
 logger = logging.getLogger(__name__)
 
 FFMPEG_EXECUTABLE = "ffmpeg"
@@ -30,23 +27,6 @@ def find_ffmpeg() -> str | None:
         ``PATH``.
     """
     return shutil.which(FFMPEG_EXECUTABLE)
-
-
-def require_ffmpeg() -> str:
-    """Locate FFmpeg, raising if it is unavailable.
-
-    Returns:
-        The absolute path of the executable.
-
-    Raises:
-        FFmpegMissing: FFmpeg is not on ``PATH``.
-    """
-    path = find_ffmpeg()
-    if path is None:
-        logger.error("FFmpeg was not found on PATH")
-        raise FFmpegMissing
-    logger.info(strings.LOG_FFMPEG_FOUND, path)
-    return path
 
 
 def postprocessor_options(*, audio_only: bool, embed_metadata: bool = True) -> dict[str, Any]:

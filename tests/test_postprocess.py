@@ -4,29 +4,16 @@ from __future__ import annotations
 
 import pytest
 
-from fetchlark.core.errors import FFmpegMissing
 from fetchlark.core.postprocess import (
     MERGE_CONTAINER,
     find_ffmpeg,
     postprocessor_options,
-    require_ffmpeg,
 )
 
 
 def test_find_ffmpeg_uses_path_lookup(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("fetchlark.core.postprocess.shutil.which", lambda _name: "/usr/bin/ffmpeg")
     assert find_ffmpeg() == "/usr/bin/ffmpeg"
-
-
-def test_require_ffmpeg_returns_the_path(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr("fetchlark.core.postprocess.shutil.which", lambda _name: "/usr/bin/ffmpeg")
-    assert require_ffmpeg() == "/usr/bin/ffmpeg"
-
-
-def test_require_ffmpeg_raises_when_absent(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr("fetchlark.core.postprocess.shutil.which", lambda _name: None)
-    with pytest.raises(FFmpegMissing):
-        require_ffmpeg()
 
 
 def test_video_downloads_are_merged_into_one_container() -> None:
