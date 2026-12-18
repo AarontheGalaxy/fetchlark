@@ -63,9 +63,9 @@ yt-dlp, and upgrading that dependency is the remedy.
 | ![Queue progress](docs/screenshots/queue-progress.png) | ![Settings dialog](docs/screenshots/settings-dialog.png) |
 | Live progress across several tasks | Destination, template and concurrency |
 
-The files committed under `docs/screenshots/` are placeholders; see
+The screenshots show the real interface with a placeholder item; see
 [docs/development.md](docs/development.md#regenerating-the-screenshots)
-for how to replace them.
+for how they are captured.
 
 ---
 
@@ -442,7 +442,7 @@ Redistributing a built binary carries additional obligations under the LGPL —
 in particular the recipient's ability to relink against a modified version of
 the library, and the accompanying notices. **This project ships source only.**
 There is no release workflow, no packaged executable and no build artefact in
-the repository; the only binary files tracked are the placeholder screenshots
+the repository; the only binary files tracked are the screenshots
 under `docs/screenshots/`. If you package Fetchlark for distribution, meeting
 those obligations is your responsibility.
 

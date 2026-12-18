@@ -91,8 +91,8 @@ running the tests.
 
 ## Regenerating the screenshots
 
-The files committed under `docs/screenshots/` are placeholders. To replace them
-with real captures:
+The files under `docs/screenshots/` are captures of the running application
+with a placeholder item loaded. To refresh them after a UI change:
 
 ```bash
 uv run python -m fetchlark                # start the application

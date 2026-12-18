@@ -234,12 +234,11 @@ fetchlark/
 │       └── ci.yml                 # ruff, mypy and pytest on Ubuntu and Windows, 3.12 and 3.13
 ├── .gitignore                     # Python, virtualenv, Qt artefacts, downloads/, *.log, SQLite files
 ├── .pre-commit-config.yaml        # Whitespace hooks, ruff, ruff-format, mypy
-├── CLAUDE.md                      # Architecture decisions, layering rules, command reference
 ├── CONTRIBUTING.md                # Branch naming, commits, required checks, review expectations
 ├── LICENSE                        # MIT
-├── README.md                      # This document
+├── README.md                      # Project overview and entry point to the docs
 ├── docs/
-│   └── screenshots/               # Placeholder captures referenced by the Screenshots section
+│   └── screenshots/               # Interface captures referenced by the Screenshots section
 │       ├── format-selection.png
 │       ├── main-window.png
 │       ├── queue-progress.png
